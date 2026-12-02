@@ -2958,6 +2958,7 @@ web.DEPLOY.unlink()
 # (6c) Messvertrag (03.10.2026, Codex-Sammellauf): für ein Repo mit Dienst ist ein fehlender, unlesbarer oder gescheiterter Deploy-Stand
 # «nicht gemessen», ein Befund der Art «messung», nie «kein Befund». Ein gescheiterter Messlauf behält den letzten Stand samt Befund.
 server_vorher = web.SERVER.read_text() if web.SERVER.exists() else None
+# Der Schlüssel in deploy.json ist der Name des Diensts (seit 11.10.2026); seit 02.12.2026 ist ein Dienst ohne Eintrag unter seinem Namen eine Messlücke.
 mit_beta = json.loads(json.dumps(beispiel)); mit_beta["dienste"][2]["repo"] = "fernwerk-studio/beta"; mit_beta["erhoben_utc"] = web.iso_utc(jl)
 web.SERVER.write_text(json.dumps(mit_beta))
 for inhalt, grund in (("{", "deploy.json unlesbar"), ("[1, 2]", "deploy.json unlesbar"), (None, "nicht gemessen"), ("{}", "nicht gemessen")):
@@ -2968,13 +2969,13 @@ for inhalt, grund in (("{", "deploy.json unlesbar"), ("[1, 2]", "deploy.json unl
     kopf_d = sd[sd.index('<div class="n befunde">'):sd.index('<div class="tiles3">')]
     assert sd.count("blockfehler") == 0 and "Kein Handlungsbedarf" not in kopf_d and 'href="#handlung-messung"' in kopf_d and 'id="hb-messung-fernwerk-studio_2f_beta"' in sd, (inhalt, kopf_d[:400])
     assert f'<span class="hbz hbzwei">Stand des Servers: <span translate="no">{grund}</span> <span class="hbrest">noch nie gemessen</span></span>' in sd, (inhalt, sd[sd.index('id="hb-messung-fernwerk-studio_2f_beta"'):][:500])
-web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "tag": "aaa1111", "origin_main": "bbb2222", "hinter": 2, "bildrelevant": 1, "commits": [],
+web.DEPLOY.write_text(json.dumps({mit_beta["dienste"][2]["name"]: {"repo": "fernwerk-studio/beta", "tag": "aaa1111", "origin_main": "bbb2222", "hinter": 2, "bildrelevant": 1, "commits": [],
                                                  "gemessen": "2026-09-23T10:00:00+02:00", "fehler": "git fetch in /srv/gitpuls gescheitert"}}))
 sd = web.seite(jetzt=jl)
 eintrag_d = sd[sd.index('id="hb-messung-fernwerk-studio_2f_beta"'):].split("</li>")[0]
 assert 'id="hb-server-fernwerk-studio_2f_beta"' in sd and "Stand des Servers: <span translate=\"no\">git fetch in /srv/gitpuls gescheitert</span> <span class=\"hbrest\">letzter Erfolg " in eintrag_d, eintrag_d
-assert '<span class="glut">nicht gemessen (git fetch in /srv/gitpuls gescheitert), zuletzt: Container auf aaa1111, 2 Commits hinter Default-Branch' in web.server_dienste_block(mit_beta | {"dienste": [mit_beta["dienste"][2] | {"deploy": json.loads(web.DEPLOY.read_text())["beta"]}]}, jl), "Serverzone"
-web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "fehler": "Container gitpuls-gitpuls-1 nicht gefunden"}}))
+assert '<span class="glut">nicht gemessen (git fetch in /srv/gitpuls gescheitert), zuletzt: Container auf aaa1111, 2 Commits hinter Default-Branch' in web.server_dienste_block(mit_beta | {"dienste": [mit_beta["dienste"][2] | {"deploy": json.loads(web.DEPLOY.read_text())[mit_beta["dienste"][2]["name"]]}]}, jl), "Serverzone"
+web.DEPLOY.write_text(json.dumps({mit_beta["dienste"][2]["name"]: {"repo": "fernwerk-studio/beta", "fehler": "Container gitpuls-gitpuls-1 nicht gefunden"}}))
 sd = web.seite(jetzt=jl)
 assert sd.count("blockfehler") == 0 and 'id="hb-server-fernwerk-studio_2f_beta"' not in sd and "Container gitpuls-gitpuls-1 nicht gefunden" in sd, "Eintrag nur mit Fehler: kein Stand, kein KeyError"
 web.DEPLOY.unlink()

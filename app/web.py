@@ -933,6 +933,12 @@ def projekte(c, heute, jetzt):
     # server.json unlesbar, bleiben die Repos aus deploy.json, und die Lücke selbst steht im Handlungsbedarf (Befund 6).
     dienste = (server_daten() or {}).get("dienste")
     dienst_repos = {d["repo"] for d in (dienste if isinstance(dienste, list) else ()) if isinstance(d, dict) and isinstance(d.get("repo"), str)} | set(je_repo)
+    # Die Dienste je Repo nach Namen (02.12.2026): der Name ist der Schlüssel in deploy.json. Fehlt dort der Eintrag eines Dienstes, ist das
+    # seine Messlücke, auch wenn ein anderer Dienst desselben Repos einen Eintrag hat (vorher nur, wenn das Repo gar keinen hatte).
+    dienst_namen = {}
+    for d in dienste if isinstance(dienste, list) else ():
+        if isinstance(d, dict) and isinstance(d.get("repo"), str) and isinstance(d.get("name"), str):
+            dienst_namen.setdefault(d["repo"], []).append(d["name"])
     zweige = {}
     for z in c.execute("SELECT repo, name, ahead, behind, letzter_utc FROM zweige ORDER BY ahead DESC"):
         zweige.setdefault(z["repo"], []).append(z)
@@ -961,11 +967,16 @@ def projekte(c, heute, jetzt):
         eintraege = je_repo.get(r["repo"], [])
         # Messvertrag (03.10.2026): ein Eintrag mit «fehler» trägt den Stand der letzten gelungenen Messung, ohne «tag» gab es keine. Je Dienst
         # geprüft; bei mehreren Diensten eines Repos steht der Dienst vor dem Grund.
-        if r["repo"] in dienst_repos and (deploy_fehler or not eintraege):
+        namen = list(dict.fromkeys(dienst_namen.get(r["repo"], []) + [n for n, _ in eintraege]))
+        if r["repo"] in dienst_repos and (deploy_fehler or not namen):
             messung.append(("server", deploy_fehler or t("dn.nicht_gemessen"), None))
         elif r["repo"] in dienst_repos:
-            for name, e in eintraege:
-                wer = f"{name}: " if len(eintraege) > 1 else ""
+            for name in namen:
+                wer = f"{name}: " if len(namen) > 1 else ""
+                e = dict(eintraege).get(name)
+                if e is None:   # kein Eintrag dieses Dienstes, oder einer ohne Objekt und Repo
+                    messung.append(("server", wer + t("dn.nicht_gemessen"), None))
+                    continue
                 alter = deploy_alter_s(e, jetzt)
                 if e.get("fehler") or not deploy_stand(e):
                     messung.append(("server", wer + (str(e.get("fehler") or t("dn.nicht_gemessen"))), e.get("gemessen") if alter is not None else None))
@@ -982,6 +993,9 @@ def projekte(c, heute, jetzt):
         # Seit 02.10.2026 ist er eine eigene Art im Handlungsbedarf. Jede Befundangabe der Zeile ist ein Sprunglink auf ihren Eintrag dort.
         sprung = lambda art, text, zweig="": f'<a href="#{hb_id(art, r["repo"], zweig)}">{html.escape(text)}</a>'
         server_befund = bool(d and d.get("hinter") and d.get("bildrelevant"))
+        # Jeder Dienst hinter main zählt einzeln (02.12.2026), der grösste Rückstand zuerst; der Name steht dabei, sobald das Repo mehrere Dienste hat.
+        server_dienste = sorted(((n if len(namen) > 1 else "", e) for n, e in eintraege if deploy_stand(e) and e["hinter"] and e["bildrelevant"]),
+                                key=lambda x: (x[1]["bildrelevant"], x[1]["hinter"]), reverse=True)
         if server_befund:
             kurz.append(sprung("server", hinter_text("kurz.server", d, r["default_branch"])))
         # Zweige mit dem Präfix dependabot/ (25.09.2026) zählen nicht einzeln: je Repo eine Zahl, im Block eine Zeile mit Link auf die
@@ -1041,6 +1055,7 @@ def projekte(c, heute, jetzt):
             "warnliste": warn_je.get(r["repo"], []) if warn else [], "dependabot": dependabot,
             "url": r["html_url"] or f'https://github.com/{r["repo"]}', "dependabot_zweige": len(dep_seit),
             "updates": dep_seit, "renovate_zweige": len(ren_seit), "renovate_updates": ren_seit, "server_befund": server_befund,
+            "server_dienste": server_dienste,
         })
     # Nach letztem Commit, neuester zuerst, unabhängig von Zustand oder Befund: der Befund steht als
     # Zweigzeile in der Karte und im Lagesatz, nicht als Rang und nicht als blauer Rahmen (Blau liest
@@ -1075,7 +1090,7 @@ def befund(ser, karten, summe, sieben=False):
     # sieben (30.09.2026): Rangliste und Satz über die letzten 7 Tage, `k["woche"]` trägt dann deren Wert (Umschalter der Kachel 2).
     teile.insert(0, t("lage.am_meisten7" if sieben else "lage.am_meisten", rang[0][0], rang[0][2]) if rang else t("lage.leer7" if sieben else "lage.woche_leer"))
     # Server hinter main zählt seit 02.10.2026 mit, aus derselben Kartenmenge wie Kopfzahl und Handlungsbedarf.
-    server = sum(1 for k in karten if k.get("server_befund"))
+    server = sum(len(server_staende(k)) for k in karten)
     zweige = sum(len(k["befunde"]) for k in karten)   # jeder Befund ist ein Zweig vor main, je Repo einer
     rot = sum(1 for k in karten if k.get("ci"))
     gewarnt = sum(1 for k in karten if k.get("warn"))
@@ -2125,6 +2140,11 @@ def laufzeit(k):
     return any(w.get("scope") != "development" for w in k.get("warnliste") or ())
 
 
+def server_staende(k):
+    """Die Dienste eines Repos hinter main als (Dienstname oder leer, Stand aus deploy.json), der grösste Rückstand zuerst; leer ohne Befund."""
+    return (k.get("server_dienste") or [("", k["server"])]) if k.get("server_befund") else []
+
+
 def zielzweig(art, karten):
     """Der Default-Branch, auf den Zweige warten oder hinter dem Dienste laufen (10.10.2026, Audit S17): die Namen der betroffenen Repos,
     ohne Befund die aller Repos, mehrere mit «oder». Vorher stand fest «main», auch bei master oder trunk."""
@@ -2135,9 +2155,9 @@ def zielzweig(art, karten):
 
 def art_satz(art, schluessel, n, karten):
     """Ein Text einer Art mit Zahl; Zweige und Server nennen dazu ihren Default-Branch, Dienste aus einem Release-Bild die neuere Version."""
-    neu = sorted({f'v{k["server"]["neuer"]}' for k in karten if k.get("server_befund") and k["server"].get("neuer")}) if art == "server" else []
+    neu = sorted({f'v{e["neuer"]}' for k in karten for _, e in server_staende(k) if e.get("neuer")}) if art == "server" else []
     if neu:
-        alt = [k for k in karten if k.get("server_befund") and not k["server"].get("neuer")]
+        alt = [k for k in karten if any(not e.get("neuer") for _, e in server_staende(k))]
         return t(BEIDES[schluessel], n, zielzweig(art, alt), t("oder").join(neu)) if alt else t(NEUER[schluessel], n, t("oder").join(neu))
     return t(schluessel, n, zielzweig(art, karten)) if art in ("zweige", "server") else t(schluessel, n)
 
@@ -2150,8 +2170,10 @@ def art_text(art, schluessel, n, karten, zahl=True):
 
 
 def befund_zahlen(karten):
-    """Je Art die Zahl der Befunde: Repos mit Sicherheitswarnungen, Repos mit rotem Actions-Lauf, Zweige vor main (je Repo einer)."""
-    return {a: sum(len(k.get("befunde", ())) if a == "zweige" else 1 for k in karten if HAT_ART[a](k)) for a, _ in BEFUND_ARTEN}
+    """Je Art die Zahl der Befunde: Repos mit Sicherheitswarnungen, Repos mit rotem Actions-Lauf, Zweige vor main (je Repo einer), Dienste
+    hinter main (je Dienst einer, seit 02.12.2026; vorher je Repo)."""
+    je = {"zweige": lambda k: len(k.get("befunde", ())), "server": lambda k: len(server_staende(k))}
+    return {a: sum(je.get(a, lambda k: 1)(k) for k in karten if HAT_ART[a](k)) for a, _ in BEFUND_ARTEN}
 
 
 def token_lesen():
@@ -2308,16 +2330,18 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         zeilen = [(z, "") for z in zeilen]
         return eintrag(k, art, zeilen, titel, k["url"] + f"/pulls?q=is:pr+is:open+author:app/{art}")
 
-    def server_eintrag(k):
+    def server_eintrag(k, dienst, d, erster):
         """Server hinter main (03.10.2026 als Unterzeilen): gedämpft «läuft <hash> · N hinter main», darunter je nicht ausgerollter Commit
-        Hash gedämpft und Betreff, höchstens zwei Zeilen, voller Betreff im title (aus deploy.json, tools/deploy-stand.sh)."""
-        d = k["server"]
+        Hash gedämpft und Betreff, höchstens zwei Zeilen, voller Betreff im title (aus deploy.json, tools/deploy-stand.sh). Je Dienst ein
+        Eintrag (02.12.2026); hat das Repo mehrere Dienste, steht der Name des Diensts davor, und nur der erste trägt das Sprungziel der Projektzeile."""
+        wer = f"{dienst}: " if dienst else ""
+        wer_html = f'<span translate="no">{html.escape(wer)}</span>' if wer else ""
         # Hash in .hzeit (Zeitspalte von «Zuletzt», Textschrift mit Tabellenziffern): .hbliste code in gedämpfter Farbe wäre ein Format, das sonst nirgends vorkommt.
-        zeilen = [(f'<span class="hbrest">{html.escape(t("hb.laeuft"))} <span class="hzeit" translate="no">{html.escape(d["tag"])}</span> · '
+        zeilen = [(f'<span class="hbrest">{wer_html}{html.escape(t("hb.laeuft"))} <span class="hzeit" translate="no">{html.escape(d["tag"])}</span> · '
                    f'{html.escape(hinter_text("ps.hinter", d, k["branch"]))}</span>', "")]
         zeilen += [] if d.get("neuer") else [(f'<span class="hzeit" translate="no">{html.escape(z.get("sha", ""))}</span> '
                     f'<span translate="no" title="{html.escape(z.get("betreff", ""))}">{html.escape(z.get("betreff", ""))}</span>', " hbzwei") for z in d.get("commits") or ()]
-        return eintrag(k, "server", zeilen, f'{k["name"]}: {hinter_text("kurz.server", d, k["branch"])}')
+        return eintrag(k, "server", zeilen, f'{k["name"]}: {wer}{hinter_text("kurz.server", d, k["branch"])}', zweig="" if erster else dienst)
 
     def ci_eintrag(k):
         text = t("hb.ci_zeile", k["ci"]["workflow"])
@@ -2338,7 +2362,7 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         return eintrag(k, "messung", zeilen, f'{k["name"]}: ' + "; ".join(f"{t(MESSGROESSE[w])}: {f}" for w, f, _ in k["messung"]))
 
     eintraege = {"abruf": [abruf_eintrag(k) for k in karten if k.get("abruf")], "messung": [messung_eintrag(k) for k in karten if k.get("messung")], "warn": [warn_eintrag(k) for k in warn],
-                 "ci": [ci_eintrag(k) for k in karten if k.get("ci")], "server": [server_eintrag(k) for k in karten if k.get("server_befund")],
+                 "ci": [ci_eintrag(k) for k in karten if k.get("ci")], "server": [server_eintrag(k, n, e, i == 0) for k in karten for i, (n, e) in enumerate(server_staende(k))],
                  "zweige": [zweig_eintrag(k, b) for k in karten for b in k["befunde"]],
                  "dependabot": [update_eintrag(k, "dependabot", k["updates"]) for k in karten if k.get("dependabot_zweige")],
                  "renovate": [update_eintrag(k, "renovate", k["renovate_updates"]) for k in karten if k.get("renovate_zweige")]}

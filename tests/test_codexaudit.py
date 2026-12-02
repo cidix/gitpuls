@@ -286,6 +286,64 @@ def c9():
     assert k["server_befund"] and k["server"]["hinter"] == 3, k["server"]
 
 
+@pruefung("m6", "02.12.2026: zwei Dienste eines Repos zählen je einzeln hinter main, ein fehlender Deploy-Eintrag ist je Dienst eine Messlücke")
+def m6():
+    db, web = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    jz = jetzt.astimezone(web.TZ)
+    c = db.verbinden(schreibend=True)
+    repo_zeile(c, "o/x")
+    c.commit(); c.close()
+    vorlage = beispiel()["dienste"][0]
+    web.SERVER.write_text(json.dumps({**beispiel(), "erhoben_utc": iso(jetzt),
+                                      "dienste": [{**vorlage, "name": n, "repo": "o/x", "deploy": None} for n in ("Produktion", "Staging")]}))
+    stand = lambda hinter: {"repo": "o/x", "tag": "aaa1111", "origin_main": "bbb2222" if hinter else "aaa1111", "branch": "main", "hinter": hinter,
+                            "bildrelevant": hinter, "gleich": not hinter, "gemessen": iso(jetzt),
+                            "commits": [{"sha": f"c{i}", "betreff": f"Betreff {i}"} for i in range(hinter)]}
+
+    def lage(deploy):
+        web.DEPLOY.write_text(json.dumps(deploy))
+        with db.verbinden() as c, web.gilt("de"):
+            k = next(k for k in web.projekte(c, jz.date(), jz) if k["repo"] == "o/x")
+            h = web.seite(jetzt=jz)
+        block = h[h.index('<section class="card handlung"'):]
+        block = block[:block.index("</section>")]
+        return {"kopf": int(re.search(r'<div class="n befunde"><b>(\d+)</b>', h).group(1)), "titel": re.search(r"<title>(.*?)</title>", h).group(1),
+                "server": re.findall(r'<li id="(hb-server-[^"]+)"[^>]*title="([^"]*)"', block), "art": re.findall(r'id="handlung-server">([^<]*)<', block),
+                "messung": [f for w, f, _ in k["messung"] if w == "server"], "satz": web.befund({"aktuell": 0}, [dict(k, woche=0)], 0)[0], "block": block}
+    titel_n = lambda x: int(m.group(1)) if (m := re.fullmatch(r"\((\d+)\) gitpuls", x["titel"])) else 0
+
+    sauber = lage({"Produktion": stand(0), "Staging": stand(0)})
+    assert sauber["server"] == [] and sauber["messung"] == [] and sauber["art"] == ["0 Dienste hinter main"], (sauber["server"], sauber["messung"], sauber["art"])
+    # beide hinter main: zwei Einträge mit eigenem Ziel, Zusammenfassung, Lagesatz und Titel zählen zwei
+    beide = lage({"Produktion": stand(3), "Staging": stand(1)})
+    assert len(beide["server"]) == 2 and len({i for i, _ in beide["server"]}) == 2, beide["server"]
+    assert [t_ for _, t_ in beide["server"]] == ["x: Produktion: Server 3 hinter main", "x: Staging: Server 1 hinter main"], beide["server"]
+    assert beide["art"] == ["2 Dienste hinter main"] and beide["kopf"] == sauber["kopf"] + 2 and titel_n(beide) == titel_n(sauber) + 2, (beide["art"], beide["kopf"], beide["titel"], sauber["titel"])
+    assert "Zwei Dienste laufen hinter main." in beide["satz"], beide["satz"]
+    assert ">Produktion: </span>" in beide["block"] and ">Staging: </span>" in beide["block"] and "c2" in beide["block"], beide["block"][:900]
+    # nur einer hinter main: ein Eintrag, der den Dienst nennt
+    einer = lage({"Produktion": stand(0), "Staging": stand(2)})
+    assert [t_ for _, t_ in einer["server"]] == ["x: Staging: Server 2 hinter main"] and einer["kopf"] == sauber["kopf"] + 1, einer["server"]
+    # einer ohne Eintrag: Messlücke für diesen Dienst, der andere zählt weiter
+    for fehlt in ({"Produktion": stand(3)}, {"Produktion": stand(3), "Staging": "kaputt"}, {"Produktion": stand(3), "Staging": {"tag": "x"}}):
+        ohne = lage(fehlt)
+        assert ohne["messung"] == ["Staging: nicht gemessen"], (fehlt.get("Staging"), ohne["messung"])
+        assert len(ohne["server"]) == 1 and ohne["kopf"] == sauber["kopf"] + 2 and titel_n(ohne) == titel_n(sauber) + 2, (ohne["server"], ohne["kopf"])
+        assert "Staging: nicht gemessen" in ohne["block"]
+    # fehlerhafter Eintrag: der Grund des Diensts steht da
+    kaputt = lage({"Produktion": stand(0), "Staging": {"repo": "o/x", "fehler": "git fetch gescheitert"}})
+    assert kaputt["messung"] == ["Staging: git fetch gescheitert"] and kaputt["server"] == [], kaputt["messung"]
+    # beide ohne Eintrag: je Dienst eine Zeile, eine Messlücke für das Repo
+    keiner = lage({})
+    assert keiner["messung"] == ["Produktion: nicht gemessen", "Staging: nicht gemessen"] and keiner["kopf"] == sauber["kopf"] + 1, (keiner["messung"], keiner["kopf"])
+    # ein einzelner Dienst bleibt ohne Namen davor
+    web.SERVER.write_text(json.dumps({**beispiel(), "erhoben_utc": iso(jetzt), "dienste": [{**vorlage, "name": "Produktion", "repo": "o/x", "deploy": None}]}))
+    solo = lage({"Produktion": stand(3)})
+    assert [t_ for _, t_ in solo["server"]] == ["x: Server 3 hinter main"] and solo["messung"] == [], solo["server"]
+    assert lage({})["messung"] == ["nicht gemessen"]
+
+
 @pruefung("c11", "11: verschiedene Zweignamen (fix/a, fix-a, fix.a) und Repos ergeben verschiedene Sprungziele")
 def c11():
     _, web = umgebung()
