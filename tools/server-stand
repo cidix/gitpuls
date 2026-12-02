@@ -216,6 +216,21 @@ def tabellen(text):
     return aus
 
 
+def teile(zeile):
+    """Eine Zeile aus iptables-save in ihre Argumente: eine Zeichenkette in Anführungszeichen bleibt ein Argument, samt ihrem Leerraum
+    (02.12.2026; vorher zerlegte split() auch den Kommentartext, und sein -j galt als Sprung)."""
+    return re.findall(r'(?:"(?:\\.|[^"\\])*"|\S)+', zeile)
+
+
+def sprungziel(t):
+    """Das Ziel der Regel: das Argument des ersten -j, das nicht selbst Wert einer Option ist. Ein -j direkt nach einer Option mit -- gilt
+    als deren Wert (--comment -j); so bleibt eine Regel im Zweifel im Vergleich."""
+    for i in range(1, len(t) - 1):
+        if t[i] == "-j" and not t[i - 1].startswith("--"):
+            return t[i + 1]
+    return ""
+
+
 def regeln(text):
     """Die -A-Zeilen der Tabelle filter je gezählter Kette, ohne tailscaleds eigenen Sprung. Nur filter (Codex-Audit 11.10.2026, Befund 5):
     vorher zählte jede Tabelle, und eine Regel in nat INPUT verdeckte eine leere filter-INPUT-Kette mit Policy ACCEPT. DOCKER-USER nur, wo
@@ -241,7 +256,7 @@ def regelsatz(text, nur=None):
         if (tabelle != nur) if nur else tabelle in NAT_RAW:
             continue
         for z in zeilen:
-            t = z.split()
+            t = teile(z)
             if fremd(tabelle, t, ports) if nur else tailscaled(t):
                 continue
             if len(t) > 1 and t[0].startswith(":") and not LAUFZEIT_KETTE.match(t[0][1:]):
@@ -256,7 +271,7 @@ def tailscaled(t):
     """Eine Zeile, die tailscaled selbst setzt: Kette ts-*, Regel darin oder Sprung dorthin."""
     if t[0].startswith(":"):
         return bool(TS_KETTE.match(t[0][1:]))
-    ziel = t[t.index("-j") + 1] if "-j" in t[:-1] else ""
+    ziel = sprungziel(t)
     return len(t) > 1 and bool(TS_KETTE.match(t[1]) or TS_KETTE.match(ziel))
 
 
@@ -266,7 +281,7 @@ def fremd(tabelle, t, ports):
         return bool(FREMDE_KETTE.match(t[0][1:]))
     if len(t) < 2:
         return False
-    ziel = t[t.index("-j") + 1] if "-j" in t[:-1] else ""
+    ziel = sprungziel(t)
     if FREMDE_KETTE.match(t[1]) or FREMDE_KETTE.match(ziel):
         return True
     z = " ".join(t)

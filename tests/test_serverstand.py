@@ -312,3 +312,32 @@ print("ok: sieben INPUT- und vier DOCKER-USER-Regeln, tailscaleds Sprung zählt 
       " Neustart-Pakete aus reboot-required.pkgs; nat und raw je Familie ohne Docker- und tailscaled-Zeilen verglichen, Betreiberregeln bleiben;"
       " server.json atomar über das Zielverzeichnis getauscht, Ringpuffer ersatzlos zurückgebaut; Firewall-Familie und Timer-Unit"
       " getrennt gemessen; ufw-, nftables- und Rootless-Host ohne falschen Firewall-Befund; Deploy-Messfehler behält den letzten Stand")
+
+# 02.12.2026, Befund 1: ein Sprungziel gilt nur als echtes Ziel der Regel, nie als -j im Text eines Kommentars oder eines anderen Arguments.
+# Vorher fiel eine eigene DROP-Regel mit dem Kommentar «note -j ts-input sample» als Zeile von tailscaled aus dem Vergleich, und zwei
+# Regeln, die sich nur im Leerraum innerhalb einer Zeichenkette unterscheiden, galten als gleich.
+KOMMENTAR = '-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment "note -j ts-input sample" -j DROP\n'
+mit = TS.replace("-A INPUT -i lo -j ACCEPT\n", "-A INPUT -i lo -j ACCEPT\n" + KOMMENTAR)
+assert any("--dport 2222" in z for z in ss.regelsatz(mit)), "die eigene Regel mit -j im Kommentar bleibt im Vergleich"
+assert ss.regelsatz(mit) != ss.regelsatz(TS), "laufend mit, gespeichert ohne die Regel ist eine Abweichung"
+assert len(ss.regeln(mit)["INPUT"]) == 2, ss.regeln(mit)
+for k in ('--comment "-j"', '--comment "ts-input"', '--comment "x" -j LOG --log-prefix "-j ts-input"', '--comment "a b -j DOCKER"'):
+    eigen = f"-A INPUT -p tcp -m tcp --dport 2222 -m comment {k}\n" if "LOG" in k else f"-A INPUT -p tcp -m tcp --dport 2222 -m comment {k} -j DROP\n"
+    r = ss.regelsatz(TS.replace("-A INPUT -i lo -j ACCEPT\n", "-A INPUT -i lo -j ACCEPT\n" + eigen))
+    assert r != ss.regelsatz(TS), ("eigene Regel fiel weg", k)
+# in nat ebenso: das Ziel der eigenen Regel ist REDIRECT, nicht das DOCKER im Kommentar; unzitiert schreibt iptables-save ein Wort ohne Leerraum
+for natregel in ('-A PREROUTING -p tcp -m tcp --dport 8081 -m comment --comment "wie -j DOCKER" -j REDIRECT --to-ports 8080',
+                 "-A PREROUTING -p tcp -m tcp --dport 8081 -m comment --comment -j -j REDIRECT --to-ports 8080"):
+    eigen = LAUF.replace("*nat\n", f"*nat\n{natregel}\n", 1)
+    assert any("8081" in z for z in ss.regelsatz(eigen, "nat")) and ss.regelsatz(GESP, "nat") != ss.regelsatz(eigen, "nat"), natregel
+# Leerraum innerhalb einer Zeichenkette zählt, Leerraum zwischen den Argumenten nicht
+eins = TS.replace("-A INPUT -i lo -j ACCEPT\n", '-A INPUT -i lo -m comment --comment "a b" -j ACCEPT\n')
+zwei = TS.replace("-A INPUT -i lo -j ACCEPT\n", '-A INPUT -i lo -m comment --comment "a  b" -j ACCEPT\n')
+assert ss.regelsatz(eins) != ss.regelsatz(zwei), "zwei Leerzeichen im Kommentar sind eine andere Regel"
+assert ss.regelsatz(eins) == ss.regelsatz(eins.replace("-A INPUT -i lo -m", "-A INPUT  -i lo   -m")), "Leerraum zwischen Argumenten zählt nicht"
+# die echten Regeln und Sprünge von Docker und tailscaled bleiben ausgenommen
+assert ss.regelsatz(verschoben) == ss.regelsatz(TS) and not any("ts-" in z for z in ss.regelsatz(TS))
+assert ss.sprungziel(ss.teile("-A FORWARD -j ts-forward")) == "ts-forward" and ss.sprungziel(ss.teile(KOMMENTAR.strip())) == "DROP"
+assert ss.sprungziel(ss.teile("-A INPUT -i lo")) == "" and ss.sprungziel(ss.teile("-A INPUT -m comment --comment -j -j DROP")) == "DROP"
+assert ss.teile('-A INPUT -m comment --comment "offen') == ['-A', 'INPUT', '-m', 'comment', '--comment', '"offen'], "unlesbare Anführung: Zerlegung am Leerraum"
+print("ok: Sprungziel nur als echtes Ziel, Leerraum in Zeichenketten zählt")
