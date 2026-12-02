@@ -206,3 +206,5 @@ Code comments and identifiers are in German. Tests: `python3 -m venv .venv && .v
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Built by [Cédric Freivogel](https://cedricfreivogel.com).
