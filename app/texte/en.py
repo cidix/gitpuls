@@ -285,6 +285,8 @@ T = {
     "sv.leer_sub": "tools/server-stand writes server.json into the volume every five minutes; the page only reads the file.",
     "sv.unlesbar": "Server status unreadable.",
     "sv.unlesbar_sub": lambda grund: f"server.json exists but cannot be read ({grund}). Until tools/server-stand writes a valid file, none of it is measured.",
+    "sv.grund_leer": "empty object",
+    "sv.grund_pflicht": lambda fehlend: f"required keys missing: {fehlend}",
     "sv.stand": lambda zeit, m: f"As of {zeit}, {m} min ago",
     "sv.alt": lambda n: f", older than {n} minutes: check gitpuls-server.timer",
     "sv.maschine": "Machine",

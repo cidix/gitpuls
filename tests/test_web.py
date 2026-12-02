@@ -3451,3 +3451,38 @@ if shutil.which("node"):
 else:
     print("ausgelassen: node fehlt, das Seitenskript zur Laufmarke ohne Abschluss lief nicht")
 assert "}else{bereit();info.textContent='';}" in sk9, "bereit ohne neueren Abschluss: Knopf frei, kein weiteres poll"
+
+# 02.12.2026, Befund 5, Pflichtfall 11 (fehlt ist nie 0): eine vorhandene server.json mit leerem Objekt oder ohne ihre Pflichtschlüssel ist
+# ein Messfehler mit Fehlerzeile und zählt im Titel. Vorher galt «{}» wie eine fehlende Datei: «Noch kein Serverstand», Titel ohne Befund.
+# Nur die fehlende Datei heisst kein Serverteil.
+import html as html_mod
+titel9 = lambda h: int(m.group(1)) if (m := re.fullmatch(r"\((\d+)\) gitpuls", re.search(r"<title>(.*?)</title>", h).group(1))) else 0
+server_alt9 = web.SERVER.read_text() if web.SERVER.exists() else None
+web.SERVER.unlink(missing_ok=True)
+assert web.server_lesen() == (None, None)
+h_fehlt9 = seite()
+assert "Noch kein Serverstand" in h_fehlt9 and "Serverstand nicht lesbar" not in h_fehlt9 and 'id="hb-serverstand"' not in h_fehlt9
+gueltig9 = json.loads(json.dumps(sp_)); gueltig9["erhoben_utc"] = web.iso_utc(jetzt)
+for inhalt9, grund9 in (("{}", "leeres Objekt"), ("[]", "Wurzel ist list, kein Objekt"), (json.dumps(gueltig9)[:40], "JSONDecodeError"),
+                        ('{"erhoben_utc": "2026-12-02T10:00:00Z"}', "Pflichtschlüssel fehlen: maschine, zustand, installiert, dienste"),
+                        (json.dumps({k: v for k, v in gueltig9.items() if k != "dienste"}), "Pflichtschlüssel fehlen: dienste"), ("null", "Wurzel ist NoneType, kein Objekt")):
+    web.SERVER.write_text(inhalt9)
+    daten9, fehler9 = web.server_lesen()
+    assert daten9 is None and fehler9 and grund9 in fehler9, (inhalt9[:40], daten9, fehler9)
+    h9 = seite()
+    assert "Serverstand nicht lesbar." in h9 and "Noch kein Serverstand" not in h9 and html_mod.escape(grund9) in h9, (inhalt9[:40], grund9)
+    assert 'id="hb-serverstand"' in h9 and 'href="#handlung-serverstand"' in h9, (inhalt9[:40], "die Messlücke steht im Handlungsbedarf")
+    assert titel9(h9) == titel9(h_fehlt9) + 1, (inhalt9[:40], titel9(h9), titel9(h_fehlt9))
+web.SERVER.write_text(json.dumps(gueltig9))
+assert web.server_lesen() == (gueltig9, None)
+h9 = seite()
+assert "Serverstand nicht lesbar" not in h9 and "Noch kein Serverstand" not in h9 and 'id="hb-serverstand"' not in h9 and h9.count("blockfehler") == 0
+with web.gilt("en"):
+    web.SERVER.write_text("{}")
+    assert web.server_lesen() == (None, "empty object")
+    web.SERVER.write_text('{"dienste": []}')
+    assert web.server_lesen() == (None, "required keys missing: erhoben_utc, maschine, zustand, installiert")
+web.SERVER.unlink()
+if server_alt9 is not None:
+    web.SERVER.write_text(server_alt9)
+print("ok: server.json fehlt heisst kein Serverteil; leeres Objekt, Liste, abgeschnittenes JSON und fehlende Pflichtschlüssel sind ein Messfehler im Titel")

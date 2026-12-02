@@ -12,6 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the days around a daylight saving change a comparison window ends with its last day at the latest, so the commits, repositories and lines of code of a comparison come from the same set of commits.
 - When a collector run ends without recording its completion, the page releases the refresh button, stops polling and reloads every five minutes again.
 - With several services of one repository, the summary, the action items and the number in the tab title count each service behind the default branch on its own, and a service without a readable deploy entry shows as a measurement gap even when another service of the same repository has one.
+- A `server.json` that exists but holds an empty object or lacks its required keys is a failed measurement with an error line and counts in the tab title; only a missing file means there is no server section.
 
 ## [2.9.0] - 2026-12-02
 

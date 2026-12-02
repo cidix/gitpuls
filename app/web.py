@@ -1498,7 +1498,15 @@ def server_lesen():
         return None, None
     except (OSError, ValueError) as e:
         return None, f"{type(e).__name__}: {e}"[:200]
-    return (s, None) if isinstance(s, dict) else (None, f"Wurzel ist {type(s).__name__}, kein Objekt")
+    if not isinstance(s, dict):
+        return None, f"Wurzel ist {type(s).__name__}, kein Objekt"
+    # Fehlt ist nie 0 (02.12.2026): ein leeres Objekt oder eines ohne die Schlüssel, die die Seite ohne Vorgabe liest, ist eine ausgefallene
+    # Messung. Vorher galt «{}» wie eine fehlende Datei, und der Titel zählte nichts.
+    fehlend = [k for k in SERVER_PFLICHT if k not in s]
+    return (None, t("sv.grund_pflicht", ", ".join(fehlend)) if s else t("sv.grund_leer")) if fehlend else (s, None)
+
+
+SERVER_PFLICHT = ("erhoben_utc", "maschine", "zustand", "installiert", "dienste")   # schreibt tools/server-stand immer
 
 
 def server_daten():
