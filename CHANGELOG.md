@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-02
+
 ### Fixed
 
 - The firewall comparison in `tools/server-stand` reads a jump target only from the rule's own target, so a rule of your own stays in the comparison when its comment mentions `-j ts-input`, and whitespace inside a quoted string counts as a difference.
@@ -288,7 +290,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.1...HEAD
+[2.9.1]: https://github.com/cidix/gitpuls/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/cidix/gitpuls/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/cidix/gitpuls/compare/v2.7.7...v2.8.0
 [2.7.7]: https://github.com/cidix/gitpuls/compare/v2.7.6...v2.7.7
