@@ -163,6 +163,18 @@ def schreibsperre(ende=None):
 BETREFF_MAX = 120   # Zeichen des Betreffs in der Datenbank, ein längerer endet mit «…»
 
 
+def schreiben(ziel, text):
+    """Eine Datei, die ein anderer Prozess liest, atomar schreiben (02.12.2026): in eine Hilfsdatei im Ordner des Ziels, dann os.replace.
+    Ein Leser sieht den alten oder den neuen Stand, nie eine leere oder halbe Datei. Nie in /tmp: das Volume ist eine andere Platte, über
+    diese Grenze kopiert os.replace statt zu tauschen (wie in tools/server-stand)."""
+    hilf = ziel.with_name(f".{ziel.name}.{os.getpid()}.tmp")
+    try:
+        hilf.write_text(text)
+        os.replace(hilf, ziel)
+    finally:
+        hilf.unlink(missing_ok=True)
+
+
 def betreff(nachricht):
     """Erste Zeile der Commit-Nachricht, höchstens BETREFF_MAX Zeichen; gekürzt endet sie sichtbar mit «…» statt mitten im Wort."""
     erste = nachricht.split("\n", 1)[0]

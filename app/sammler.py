@@ -29,7 +29,7 @@ def merken(**k):
     """Zustand dieses Laufs (start, phase, fertig, exit, fehler, neu) neben die Datenbank. Der Sammler
     schreibt ihn selbst, damit auch die Läufe des Timers dort erscheinen, nicht nur die per Knopf."""
     _lauf.update(k)
-    LAUF.write_text(json.dumps(_lauf))
+    db.schreiben(LAUF, json.dumps(_lauf))
 
 
 def jetzt():
