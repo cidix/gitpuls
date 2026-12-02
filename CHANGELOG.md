@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With several services of one repository, the summary, the action items and the number in the tab title count each service behind the default branch on its own, and a service without a readable deploy entry shows as a measurement gap even when another service of the same repository has one.
 - A `server.json` that exists but holds an empty object or lacks its required keys is a failed measurement with an error line and counts in the tab title; only a missing file means there is no server section.
 - A GitHub answer with an entry that is null, empty or lacks its result is a failed query: the known value stays and the error is recorded. This holds for the latest Actions run, Dependabot alerts, the files of a commit, the token expiry and the head commit of a first import.
+- `lauf.json`, `token.json` and `fassung.json` are written atomically, so a reader sees the last valid state and never an empty or half-written file.
 
 ## [2.9.0] - 2026-12-02
 
