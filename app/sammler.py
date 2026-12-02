@@ -206,7 +206,7 @@ def token_messen():
         # Ohne den Kopf heisst nur eine Antwort in der Form von rate_limit «Token ohne Ablauf» (02.12.2026); vorher schrieb auch null oder {} das.
         if not (isinstance(ablauf, str) or ablauf is None and isinstance(j, dict) and isinstance(j.get("resources"), dict)):
             raise github.ungueltig("rate_limit", "ein Objekt mit resources oder der Kopf mit dem Ablauf", ablauf if ablauf is not None else j)
-        TOKEN.write_text(json.dumps({"ablauf": ablauf, "gemessen": jetzt()}))
+        db.schreiben(TOKEN, json.dumps({"ablauf": ablauf, "gemessen": jetzt()}))
     except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
         print(f"Ablauf des Tokens nicht gemessen, {type(e).__name__}: {e}")
 
@@ -224,7 +224,7 @@ def fassung_messen():
         hoechste = hoechste_fassung(x.get("name") for x in github.alle_seiten(f"repos/{FASSUNG_REPO}/tags", {"per_page": 100}))
         if hoechste is None:
             raise ValueError("kein Tag der Form v<Zahl>.<Zahl>.<Zahl>")
-        FASSUNG.write_text(json.dumps({"neueste": ".".join(map(str, hoechste)), "gemessen": jetzt()}))
+        db.schreiben(FASSUNG, json.dumps({"neueste": ".".join(map(str, hoechste)), "gemessen": jetzt()}))
     except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
         print(f"Neueste Fassung nicht gemessen, {type(e).__name__}: {e}")
 

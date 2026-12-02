@@ -318,8 +318,8 @@ def lauf():
             # Zeitstempel: sie sind sekundengenau, ein Lauf in der Sekunde des vorigen Endes sähe sonst dessen Ergebnis als seines (gemessen).
             geschrieben = LAUF.exists() and LAUF.stat().st_mtime_ns != vorher
             if not geschrieben or not s["fertig"] or (code != 0 and not s["exit"]):
-                LAUF.write_text(json.dumps({"start": lauf_seit[0], "fertig": iso_utc(), "exit": code if code is not None else -1,
-                                            "fehler": (zeilen or ["abgebrochen"])[-1][:160]}))
+                db.schreiben(LAUF, json.dumps({"start": lauf_seit[0], "fertig": iso_utc(), "exit": code if code is not None else -1,
+                                               "fehler": (zeilen or ["abgebrochen"])[-1][:160]}))
             print(f"{iso_utc()} Lauf per Knopf beendet, Exit {code}", flush=True)
         finally:
             lauf_seit[0] = None

@@ -57,3 +57,41 @@ assert s["start"] == stand["start"] and "unlesbar" not in (s["fehler"] or ""), s
 sammler.merken(phase="fertig")   # ohne Abbruch steht der neue Stand da
 assert json.loads(sammler.LAUF.read_text())["phase"] == "fertig"
 print("ok: lauf.json aus merken atomar, ein Abbruch mitten im Schreiben lässt den letzten gültigen Stand stehen")
+
+# token.json und fassung.json (Sammler), gelesen vom Webprozess für die Warnung vor dem Ablauf und den Hinweis in der Fusszeile
+def nachbau(pfad, params=None, leer_bei_409=False):
+    if pfad == "rate_limit":
+        return {"resources": {"core": {}}}, {"github-authentication-token-expiration": "2026-12-20 00:00:00 UTC"}
+    return [{"name": "v2.9.0"}, {"name": "v2.10.1"}], {}
+github.holen = sammler.github.holen = nachbau
+for name, messen, datei, feld, wert in (("token_messen", sammler.token_messen, sammler.TOKEN, "ablauf", "2026-12-20 00:00:00 UTC"),
+                                        ("fassung_messen", sammler.fassung_messen, sammler.FASSUNG, "neueste", "2.10.1")):
+    messen()
+    stand = json.loads(datei.read_text())
+    assert stand[feld] == wert and datei.parent == ORDNER, (name, stand)
+    with abbruch():
+        messen()   # die Messung am Rand fängt den Fehler selbst und reisst den Lauf nicht mit
+    unversehrt(datei, stand, name)
+assert web.token_lesen()[1] is None and web.token_ablauf() is not None, web.token_lesen()
+
+# lauf.json aus dem Webprozess: der Abschluss eines Knopf-Laufs, dessen Unterprozess kein Ende schrieb
+sammler.merken(start="2026-12-02T11:00:00Z", phase="holt Commits")
+stand = json.loads(web.LAUF.read_text())
+echt_run, web.subprocess.run = web.subprocess.run, lambda *a, **k: (_ for _ in ()).throw(RuntimeError("nachgestellt"))
+try:
+    web.lauf_seit[0] = web.iso_utc()
+    with abbruch():
+        try:
+            web.lauf()
+            raise AssertionError("der nachgestellte Abbruch muss durchschlagen")
+        except OSError:
+            pass
+    unversehrt(web.LAUF, stand, "web.lauf")
+    assert web.lauf_seit[0] is None, "der Laufzustand wird in jedem Fall zurückgesetzt"
+    web.lauf_seit[0] = web.iso_utc()
+    web.lauf()   # ohne Abbruch schreibt der Webprozess das Ende mit dem Grund
+    ende = json.loads(web.LAUF.read_text())
+    assert ende["exit"] == -1 and "nicht startbar" in ende["fehler"] and ende["fertig"], ende
+finally:
+    web.subprocess.run = echt_run
+print("ok: token.json, fassung.json und lauf.json aus dem Webprozess atomar über dieselbe Hilfsfunktion")
