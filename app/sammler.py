@@ -119,6 +119,10 @@ def warnung_zeile(fn, a):
             adv.get("ghsa_id"), adv.get("cve_id"))
 
 
+def ganzzahl(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def pruefen(c, r, stempel):
     """CI und Sicherheitswarnungen eines Repos (25.09.2026). Scheitert nie, liefert die Zahl der gescheiterten Abfragen (0 bis 2).
     Messvertrag seit 03.10.2026 (Codex-Audit): nur eine gelungene Abfrage ersetzt den bekannten Stand, auch durch einen leeren; ein
@@ -129,10 +133,12 @@ def pruefen(c, r, stempel):
     ci = ci_fehler = sicher = sicher_fehler = einzeln = None
     try:
         j, _ = github.objekt(f"repos/{fn}/actions/runs", {"branch": r["default_branch"], "status": "completed", "per_page": 1}, workflow_runs=list)
-        lauf = (j["workflow_runs"] or [None])[0]
-        if lauf is not None and not isinstance(lauf, dict):
-            raise github.ungueltig(f"repos/{fn}/actions/runs", "eine Liste von Läufen", lauf)
-        ci = ("fehlgeschlagen" if lauf.get("conclusion") in FEHLGESCHLAGEN else "ok", lauf.get("name"), lauf.get("updated_at")) if lauf else ("keine", None, None)
+        # Nur die leere Liste heisst «keine Läufe» (02.12.2026): ein Eintrag, der null, leer oder ohne Ergebnis ist, ist eine gescheiterte
+        # Abfrage. Vorher wurde aus null und {} «keine» und aus einem Eintrag nur mit Namen «ok», und ein bekannter Fehlschlag fiel weg.
+        lauf = j["workflow_runs"][0] if j["workflow_runs"] else None
+        if j["workflow_runs"] and not (isinstance(lauf, dict) and isinstance(lauf.get("conclusion"), str) and lauf["conclusion"]):
+            raise github.ungueltig(f"repos/{fn}/actions/runs", "eine Liste von Läufen mit conclusion", lauf)
+        ci = ("fehlgeschlagen" if lauf["conclusion"] in FEHLGESCHLAGEN else "ok", lauf.get("name"), lauf.get("updated_at")) if lauf else ("keine", None, None)
     except github.GitHubFehler as e:
         if e.global_:
             raise
@@ -141,9 +147,12 @@ def pruefen(c, r, stempel):
         ci_fehler = fehler_text(e)
     try:
         offen = warnungen_von(fn)
+        for a in offen:   # eine Warnung ohne Nummer oder Advisory ist keine Messung (02.12.2026): vorher zählte sie mit, und die bekannten Zeilen fielen weg
+            if not (ganzzahl(a.get("number")) and isinstance(a.get("security_advisory"), dict)):
+                raise github.ungueltig(f"repos/{fn}/dependabot/alerts", "eine Liste von Warnungen mit number und security_advisory", a)
         gefunden = [(a.get("security_advisory") or {}).get("severity") for a in offen]
         sicher = ("ok", len(offen), max((g for g in gefunden if g in STUFEN), key=STUFEN.index, default=None))
-        einzeln = [warnung_zeile(fn, a) for a in offen if a.get("number") is not None]   # ohne Nummer kein Schlüssel; die Zahl zählt sie mit
+        einzeln = [warnung_zeile(fn, a) for a in offen]
     except github.GitHubFehler as e:
         if e.global_:
             raise
@@ -177,7 +186,10 @@ def dateien_eines(repo, sha):
     while True:
         j, kopf = github.objekt(f"repos/{repo}/commits/{sha}", {"per_page": 100, "page": seite}, parents=list, files=list)
         eltern = len(j["parents"]) if eltern is None else eltern
-        aus += [(f.get("filename", ""), f.get("additions", 0), f.get("deletions", 0)) for f in j["files"] if isinstance(f, dict)]
+        for f in j["files"]:   # fehlt ist nie 0 (02.12.2026): eine Datei ohne Namen oder Zeilenzahl ist eine gescheiterte Abfrage des Repos
+            if not (isinstance(f, dict) and isinstance(f.get("filename"), str) and ganzzahl(f.get("additions")) and ganzzahl(f.get("deletions"))):
+                raise github.ungueltig(f"repos/{repo}/commits/{sha}", "ein Commit mit files aus filename, additions und deletions", f)
+            aus.append((f["filename"], f["additions"], f["deletions"]))
         if 'rel="next"' not in (kopf.get("Link") or ""):
             return aus, eltern
         seite += 1
@@ -189,8 +201,12 @@ def token_messen():
     null heisst ein Token ohne Ablaufdatum. Scheitert die Abfrage, bleibt die alte Datei, und der Lauf geht weiter: die nächste Abfrage
     zeigt einen globalen Fehler ohnehin."""
     try:
-        _, kopf = github.holen("rate_limit")
-        TOKEN.write_text(json.dumps({"ablauf": kopf.get("github-authentication-token-expiration"), "gemessen": jetzt()}))
+        j, kopf = github.holen("rate_limit")
+        ablauf = kopf.get("github-authentication-token-expiration")
+        # Ohne den Kopf heisst nur eine Antwort in der Form von rate_limit «Token ohne Ablauf» (02.12.2026); vorher schrieb auch null oder {} das.
+        if not (isinstance(ablauf, str) or ablauf is None and isinstance(j, dict) and isinstance(j.get("resources"), dict)):
+            raise github.ungueltig("rate_limit", "ein Objekt mit resources oder der Kopf mit dem Ablauf", ablauf if ablauf is not None else j)
+        TOKEN.write_text(json.dumps({"ablauf": ablauf, "gemessen": jetzt()}))
     except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
         print(f"Ablauf des Tokens nicht gemessen, {type(e).__name__}: {e}")
 
@@ -326,7 +342,9 @@ def kopf_da(fn, kopf):
     """Ist der beim Start des Imports festgehaltene Kopf noch abrufbar? 404 und 422 heissen nein (Force-Push, anderes Repo unter demselben
     Namen); jeder andere Fehler ist ein Fehler des Repos oder des Laufs wie beim Holen der Commits."""
     try:
-        github.objekt(f"repos/{fn}/commits/{kopf}")
+        j, _ = github.objekt(f"repos/{fn}/commits/{kopf}", sha=str)
+        if j["sha"] != kopf:   # nur der Commit selbst belegt den Kopf (02.12.2026), ein leeres oder fremdes Objekt nicht
+            raise github.ungueltig(f"repos/{fn}/commits/{kopf}", f"der Commit {kopf[:7]}", j)
         return True
     except github.GitHubFehler as e:
         if e.global_ or e.status not in (404, 422):

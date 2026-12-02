@@ -10,9 +10,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The firewall comparison in `tools/server-stand` reads a jump target only from the rule's own target, so a rule of your own stays in the comparison when its comment mentions `-j ts-input`, and whitespace inside a quoted string counts as a difference.
 - On the days around a daylight saving change a comparison window ends with its last day at the latest, so the commits, repositories and lines of code of a comparison come from the same set of commits.
-- When a collector run ends without recording its completion, the page releases the refresh button, stops polling and reloads every five minutes again.
+- When a collector run ends without recording its completion, the page releases the refresh button, stops polling and keeps reloading every five minutes.
 - With several services of one repository, the summary, the action items and the number in the tab title count each service behind the default branch on its own, and a service without a readable deploy entry shows as a measurement gap even when another service of the same repository has one.
 - A `server.json` that exists but holds an empty object or lacks its required keys is a failed measurement with an error line and counts in the tab title; only a missing file means there is no server section.
+- A GitHub answer with an entry that is null, empty or lacks its result is a failed query: the known value stays and the error is recorded. This holds for the latest Actions run, Dependabot alerts, the files of a commit, the token expiry and the head commit of a first import.
 
 ## [2.9.0] - 2026-12-02
 

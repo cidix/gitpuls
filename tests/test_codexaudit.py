@@ -344,6 +344,116 @@ def m6():
     assert lage({})["messung"] == ["nicht gemessen"]
 
 
+# 02.12.2026, Pflichtfälle 19, 20 und 21 (fremde Daten): ein Eintrag einer Antwort, der null, leer oder ohne seine tragenden Felder ist, gilt
+# nicht als gelungene Messung. Je Stelle im Sammler, die einen Eintrag von GitHub als Messung übernimmt, eine Prüfung.
+def _github(antwort):
+    """Nachgebautes GitHub: `antwort(pfad)` liefert den Körper oder (Körper, Kopf)."""
+    from app import github, sammler
+    def holen(pfad, params=None, leer_bei_409=False):
+        a = antwort(pfad)
+        return a if isinstance(a, tuple) else (a, {})
+    github.holen = sammler.github.holen = holen
+    return github, sammler
+
+
+@pruefung("m8a", "02.12.2026: Actions-Lauf null, leer oder ohne Ergebnis ist nicht gemessen, der bekannte Wert bleibt und der Fehler steht in ci_fehler")
+def m8a():
+    db, _ = umgebung()
+    gueltig = {"name": "CI", "status": "completed", "conclusion": "success", "updated_at": "2026-12-02T09:00:00Z"}
+    for vorher in ("fehlgeschlagen", None):   # mit und ohne gespeicherten Fehlschlag
+        for eintrag, gemessen in ((None, None), ({}, None), ({"name": "CI"}, None), ({"name": "CI", "status": "completed", "conclusion": None}, None),
+                                  ({"name": "CI", "conclusion": ""}, None), ("kaputt", None), (gueltig, "ok"), ({**gueltig, "conclusion": "failure"}, "fehlgeschlagen")):
+            c = db.verbinden(schreibend=True)
+            c.execute("DELETE FROM pruefungen")
+            if vorher:
+                c.execute("INSERT INTO pruefungen (repo, ci, ci_workflow, ci_utc, sicherheit, gesehen, ci_gemessen) VALUES ('o/a', ?, 'Tests', '2026-12-01T08:00:00Z', 'ok', 'x', 'alt')", (vorher,))
+            _, sammler = _github(lambda pfad, e=eintrag: {"workflow_runs": [e]} if pfad.endswith("/actions/runs") else [])
+            n = sammler.pruefen(c, {"full_name": "o/a", "default_branch": "main"}, "neu")
+            p = dict(c.execute("SELECT ci, ci_workflow, ci_utc, ci_fehler, ci_gemessen FROM pruefungen WHERE repo = 'o/a'").fetchone())
+            c.commit(); c.close()
+            if gemessen:
+                assert n == 0 and p == {"ci": gemessen, "ci_workflow": "CI", "ci_utc": "2026-12-02T09:00:00Z", "ci_fehler": None, "ci_gemessen": "neu"}, (vorher, eintrag, p)
+            else:
+                erwartet = {"ci": vorher, "ci_workflow": "Tests", "ci_utc": "2026-12-01T08:00:00Z", "ci_gemessen": "alt"} if vorher else \
+                    {"ci": "unbekannt", "ci_workflow": None, "ci_utc": None, "ci_gemessen": None}
+                assert n == 1 and p["ci_fehler"] and {k: v for k, v in p.items() if k != "ci_fehler"} == erwartet, (vorher, eintrag, n, p)
+    # eine leere Liste bleibt die Messung «keine Läufe»
+    c = db.verbinden(schreibend=True)
+    _, sammler = _github(lambda pfad: {"workflow_runs": []} if pfad.endswith("/actions/runs") else [])
+    assert sammler.pruefen(c, {"full_name": "o/a", "default_branch": "main"}, "neu2") == 0
+    assert tuple(c.execute("SELECT ci, ci_fehler, ci_gemessen FROM pruefungen WHERE repo = 'o/a'").fetchone()) == ("keine", None, "neu2")
+
+
+@pruefung("m8b", "02.12.2026: eine Dependabot-Warnung ohne Nummer oder Advisory ist nicht gemessen, die bekannten Warnungen bleiben")
+def m8b():
+    db, _ = umgebung()
+    gueltig = {"number": 9, "html_url": "u9", "dependency": {"package": {"name": "left-pad", "ecosystem": "npm"}}, "security_advisory": {"severity": "high"}}
+    for vorher in (True, False):
+        for eintrag, ok in (({}, False), ({"number": 7}, False), ({"security_advisory": {"severity": "high"}}, False), ({"number": "7", "security_advisory": {}}, False),
+                            ({"number": True, "security_advisory": {"severity": "high"}}, False), (gueltig, True)):
+            c = db.verbinden(schreibend=True)
+            c.execute("DELETE FROM pruefungen"); c.execute("DELETE FROM warnungen")
+            if vorher:
+                c.execute("INSERT INTO warnungen (repo, nummer, paket, stufe, url) VALUES ('o/a', 7, 'lodash', 'critical', 'u')")
+                c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, warnungen, warn_stufe, sicher_gemessen) VALUES ('o/a', 'ok', 'ok', 'x', 1, 'critical', 'alt')")
+            _, sammler = _github(lambda pfad, e=eintrag: {"workflow_runs": []} if pfad.endswith("/actions/runs") else [e])
+            n = sammler.pruefen(c, {"full_name": "o/a", "default_branch": "main"}, "neu")
+            p = dict(c.execute("SELECT sicherheit, warnungen, warn_stufe, sicher_fehler, sicher_gemessen FROM pruefungen WHERE repo = 'o/a'").fetchone())
+            pakete = [r[0] for r in c.execute("SELECT paket FROM warnungen")]
+            c.commit(); c.close()
+            if ok:
+                assert n == 0 and p == {"sicherheit": "ok", "warnungen": 1, "warn_stufe": "high", "sicher_fehler": None, "sicher_gemessen": "neu"} and pakete == ["left-pad"], (vorher, p, pakete)
+            else:
+                assert n == 1 and p["sicher_fehler"] and pakete == (["lodash"] if vorher else []), (vorher, eintrag, n, p, pakete)
+                assert (p["warnungen"], p["warn_stufe"], p["sicher_gemessen"]) == ((1, "critical", "alt") if vorher else (None, None, None)), (vorher, eintrag, p)
+
+
+@pruefung("m8c", "02.12.2026: eine Datei im Commit-Detail ohne Namen oder Zeilenzahl ist eine gescheiterte Abfrage, nie 0 Zeilen")
+def m8c():
+    umgebung()
+    for datei in (None, {}, {"filename": "a.py"}, {"filename": "a.py", "additions": "3", "deletions": 0}, {"additions": 3, "deletions": 1}, "a.py",
+                  {"filename": "a.py", "additions": True, "deletions": 0}):
+        github, sammler = _github(lambda pfad, d=datei: {"parents": [{}], "files": [{"filename": "ok.py", "additions": 1, "deletions": 0}, d]})
+        try:
+            ergebnis = sammler.dateien_eines("o/a", "abc")
+            raise AssertionError(("eine Datei ohne Namen oder Zeilenzahl darf nicht als Messung gelten", datei, ergebnis))
+        except github.GitHubFehler as e:
+            assert not e.global_ and e.status == 200, datei
+    github, sammler = _github(lambda pfad: {"parents": [{}], "files": [{"filename": "a.py", "additions": 17, "deletions": 0}, {"filename": "bild.png", "additions": 0, "deletions": 0}]})
+    assert sammler.dateien_eines("o/a", "abc") == ([("a.py", 17, 0), ("bild.png", 0, 0)], 1)
+    assert _github(lambda pfad: {"parents": [], "files": []})[1].dateien_eines("o/a", "abc") == ([], 0), "ein Commit ohne Dateien bleibt eine Messung"
+
+
+@pruefung("m8d", "02.12.2026: eine Antwort auf rate_limit ohne Ablaufkopf und ohne ihre Form ist nicht «Token ohne Ablauf», die alte Messung bleibt")
+def m8d():
+    umgebung()
+    kopf = {"github-authentication-token-expiration": "2026-12-20 00:00:00 UTC"}
+    github, sammler = _github(lambda pfad: ({"resources": {"core": {}}}, kopf))
+    sammler.token_messen()
+    assert json.loads(sammler.TOKEN.read_text())["ablauf"] == "2026-12-20 00:00:00 UTC"
+    alt = sammler.TOKEN.read_text()
+    for koerper, k in ((None, {}), ({}, {}), ([], {}), ("", {}), ({"message": "x"}, {}), ({"resources": []}, {}), ({"resources": {}}, {"github-authentication-token-expiration": 7})):
+        _github(lambda pfad, a=koerper, b=k: (a, b))
+        sammler.token_messen()
+        assert sammler.TOKEN.read_text() == alt, ("die bekannte Messung bleibt", koerper, k, sammler.TOKEN.read_text())
+    # die Form von rate_limit ohne Kopf heisst weiter: ein Token ohne Ablaufdatum
+    _github(lambda pfad: ({"resources": {"core": {}}, "rate": {}}, {}))
+    sammler.token_messen()
+    assert json.loads(sammler.TOKEN.read_text())["ablauf"] is None
+
+
+@pruefung("m8e", "02.12.2026: der Kopf des Erstimports gilt nur mit seinem sha als abrufbar, ein leeres Objekt ist eine gescheiterte Abfrage")
+def m8e():
+    umgebung()
+    for antwort in ({}, {"sha": None}, {"sha": "anders"}, {"message": "x"}):
+        github, sammler = _github(lambda pfad, a=antwort: a)
+        try:
+            raise AssertionError(("kein Beleg für den Kopf", antwort, sammler.kopf_da("o/a", "abc1234")))
+        except github.GitHubFehler as e:
+            assert not e.global_ and e.status == 200, antwort
+    assert _github(lambda pfad: {"sha": "abc1234", "commit": {}})[1].kopf_da("o/a", "abc1234") is True
+
+
 @pruefung("c11", "11: verschiedene Zweignamen (fix/a, fix-a, fix.a) und Repos ergeben verschiedene Sprungziele")
 def c11():
     _, web = umgebung()

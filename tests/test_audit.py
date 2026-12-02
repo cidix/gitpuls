@@ -456,7 +456,7 @@ def welt_fakes(github, welt, protokoll, uhr=None):
         if "/compare/" in pfad:
             return {"ahead_by": 1, "behind_by": 0}, {}
         if "/commits/" in pfad:
-            return {"commit": {"author": {"date": "2026-10-01T00:00:00Z"}}, "files": [], "parents": [{}]}, {}
+            return {"sha": pfad.rsplit("/", 1)[1], "commit": {"author": {"date": "2026-10-01T00:00:00Z"}}, "files": [], "parents": [{}]}, {}   # mit sha wie bei GitHub (02.12.2026, kopf_da)
         raise AssertionError(pfad)
     return alle_seiten, holen
 
