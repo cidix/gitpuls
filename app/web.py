@@ -387,7 +387,8 @@ function sperre(n){bereit();kn.disabled=true;clearInterval(iv);var zeige=functio
 function status(){return fetch('/lauf/status?lang='+wurzel.lang,{cache:'no-store'}).then(function(r){return r.json();});}
 function poll(){setTimeout(function(){status().then(function(s){
   if(s.zustand==='laeuft'){laeuft(s);poll();return;}
-  if(s.fertig&&s.fertig>=t0){if(s.exit===0)location.reload();else{bereit();info.textContent=T.fehler+(s.fehler||'Exit '+s.exit);}}else poll();
+  // bereit ohne Abschluss ab t0 (02.12.2026): der Lauf endete, ohne «fertig» zu schreiben; Knopf frei, kein weiteres poll, der Takt lädt wieder neu
+  if(s.fertig&&s.fertig>=t0){if(s.exit===0)location.reload();else{bereit();info.textContent=T.fehler+(s.fehler||'Exit '+s.exit);}}else{bereit();info.textContent='';}
 }).catch(poll);},1000);}
 if(kn){kn.addEventListener('click',function(){kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
   if(x[0]===202){t0=x[1].gestartet;laeuft({start:t0,phase:T.startet});poll();}

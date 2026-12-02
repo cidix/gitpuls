@@ -3389,3 +3389,64 @@ assert w9["Monat"] == (web.tag0(date(2026, 9, 1)), web.tag0(date(2026, 9, 26))),
 assert web.vorfenster(date(2026, 9, 10), date(2026, 9, 16), zh(2026, 9, 16, 12, 0), 7) == (web.tag0(date(2026, 9, 3)), web.tag0(date(2026, 9, 9)) + timedelta(hours=12))
 assert web.vormonat_fenster(date(2026, 3, 31), zh(2026, 3, 31, 12, 0)) == (web.tag0(date(2026, 2, 1)), web.tag0(date(2026, 2, 28)) + timedelta(hours=12)), "kürzerer Vormonat: sein letzter Tag"
 print("ok: Vergleichsfenster an Wechseltagen enden spätestens mit ihrem letzten Tag, Commits, Repos und Zeilen aus derselben Menge")
+
+# 02.12.2026, Befund 3: Laufmarke ohne Abschluss. Bricht ein Sammellauf ab, ohne «fertig» zu schreiben, meldet /lauf/status nach der Frist
+# «bereit» ohne Abschluss. Eine Seite, die den Lauf beobachtet hatte, pollte dann jede Sekunde weiter, der Knopf blieb gesperrt, und der
+# Fünfminutentakt lud nie mehr neu (er setzt aus, solange der Knopf die Klasse laeuft trägt). Das Seitenskript läuft hier in node gegen
+# nachgebaute Antworten von /lauf/status.
+import shutil
+import subprocess
+web.LAUF.write_text(json.dumps({"start": web.iso_utc(jetzt - timedelta(seconds=db.LAUFFRIST_S + 60)), "phase": "Commits"}))
+marke9 = web.lauf_status()
+assert (marke9["zustand"], marke9["fertig"], marke9["exit"], marke9["sperre_s"]) == ("bereit", None, None, 0), marke9
+web.LAUF.write_text(json.dumps({"start": web.iso_utc(jetzt - timedelta(seconds=30)), "phase": "Commits"}))
+assert web.lauf_status()["zustand"] == "laeuft", "innerhalb der Frist läuft der Lauf noch"
+web.LAUF.unlink()
+sk9 = web.skript()
+knopf9 = (sk9[sk9.index("var kn=document.getElementById('lauf')"):sk9.index("\n", sk9.index("status().then(function(s){if(s.zustand==='laeuft'"))]
+          + "\n" + sk9[sk9.index("if(T.takt_s){var geladen"):sk9.rindex("})();")])
+HARNISCH9 = r"""
+var antworten=JSON.parse(process.argv[1]),abrufe=0,neu=0,warten=[],takt=null;
+var klassen={},kn={disabled:false,classList:{add:function(k){klassen[k]=1;},remove:function(k){delete klassen[k];},contains:function(k){return !!klassen[k];}},addEventListener:function(){}};
+var info={textContent:''},wurzel={lang:'en'},location={reload:function(){neu++;}};
+var T={laeuft:'running since {uhr}',sperre:'Refresh in {n} s',fehler:'Error: ',startet:'starting',kein_lauf:'',gescheitert:'Last run failed: ',locale:'en-US',zone:'Europe/Zurich',takt_s:300};
+var document={hidden:false,getElementById:function(id){return id==='lauf'?kn:info;},addEventListener:function(){}};
+function fetch(){var a=antworten[Math.min(abrufe,antworten.length-1)];abrufe++;return Promise.resolve({json:function(){return a;}});}
+function setTimeout(f){warten.push(f);}
+function setInterval(f){takt=f;return 1;}
+function clearInterval(){}
+SKRIPT
+(async function(){
+  for(var i=0;i<12;i++){await new Promise(function(r){setImmediate(r);});var f=warten.shift();if(f)f();}
+  await new Promise(function(r){setImmediate(r);});
+  takt();
+  console.log(JSON.stringify({abrufe:abrufe,gesperrt:kn.disabled,laeuft:kn.classList.contains('laeuft'),neu:neu,offen:warten.length,info:info.textContent}));
+})();
+"""
+def knopf_lauf(antworten):
+    r = subprocess.run([shutil.which("node"), "-e", HARNISCH9.replace("SKRIPT", knopf9), json.dumps(antworten)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    return json.loads(r.stdout)
+if shutil.which("node"):
+    start9 = "2026-12-02T10:00:00Z"
+    laeuft9 = {"zustand": "laeuft", "phase": "Commits", "start": start9, "fertig": None, "exit": None, "fehler": None, "sperre_s": 0}
+    ohne9 = {**laeuft9, "zustand": "bereit", "phase": None}
+    # beobachtet (zweimal «läuft»), dann bereit ohne Abschluss: Knopf frei, kein weiterer Abruf, der Takt lädt neu
+    e9 = knopf_lauf([laeuft9, laeuft9, ohne9])
+    assert e9 == {"abrufe": 3, "gesperrt": False, "laeuft": False, "neu": 1, "offen": 0, "info": ""}, e9
+    # bereit mit dem Abschluss eines älteren Laufs (vor dem beobachteten Start): dasselbe
+    e9 = knopf_lauf([laeuft9, {**ohne9, "fertig": "2026-12-02T09:00:00Z", "exit": 0}])
+    assert e9 == {"abrufe": 2, "gesperrt": False, "laeuft": False, "neu": 1, "offen": 0, "info": ""}, e9
+    # unverändert: der Lauf endet sauber, die Seite lädt genau einmal durch poll neu
+    e9 = knopf_lauf([laeuft9, {**ohne9, "fertig": "2026-12-02T10:01:00Z", "exit": 0}])
+    assert (e9["abrufe"], e9["neu"], e9["offen"]) == (2, 1, 0), e9
+    # unverändert: der Lauf scheitert, die Meldung steht da, der Knopf ist frei
+    e9 = knopf_lauf([laeuft9, {**ohne9, "fertig": "2026-12-02T10:01:00Z", "exit": 1, "fehler": "Token abgelaufen"}])
+    assert (e9["abrufe"], e9["gesperrt"], e9["laeuft"], e9["info"]) == (2, False, False, "Error: Token abgelaufen"), e9
+    # unverändert: solange der Lauf läuft, pollt die Seite weiter, und der Takt lädt nicht neu
+    e9 = knopf_lauf([laeuft9])
+    assert e9["abrufe"] >= 12 and e9["gesperrt"] and e9["laeuft"] and e9["neu"] == 0 and e9["offen"] == 1, e9
+    print("ok: Laufmarke ohne Abschluss gibt den Knopf frei, beendet das Pollen und lässt den Takt wieder neu laden (Seitenskript in node)")
+else:
+    print("ausgelassen: node fehlt, das Seitenskript zur Laufmarke ohne Abschluss lief nicht")
+assert "}else{bereit();info.textContent='';}" in sk9, "bereit ohne neueren Abschluss: Knopf frei, kein weiteres poll"
