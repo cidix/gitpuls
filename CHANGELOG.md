@@ -6,6 +6,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-02
+
+### Changed
+
+- Light mode has a near-white page background, neutral greys and an accent blue from the same family as dark mode.
+- In light mode, notes, axis labels, legends and comparison values are set in the text color; grey is kept for the label in front of a value.
+- In dark mode, grey text has a lighter tone for better legibility.
+- Bars, the remainder of the ring and sparklines have a lighter grey of their own in light mode.
+- Numbers and times are set in the text font with tabular figures.
+- The warning color in dark mode is a warmer orange.
+
 ## [2.7.7] - 2026-11-27
 
 ### Changed
@@ -258,7 +269,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.7.7...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/cidix/gitpuls/compare/v2.7.7...v2.8.0
 [2.7.7]: https://github.com/cidix/gitpuls/compare/v2.7.6...v2.7.7
 [2.7.6]: https://github.com/cidix/gitpuls/compare/v2.7.5...v2.7.6
 [2.7.5]: https://github.com/cidix/gitpuls/compare/v2.7.4...v2.7.5

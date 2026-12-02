@@ -28,16 +28,16 @@ h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -.03em; }
 h1 a, h1 a:hover { color: inherit; text-decoration: none; }
 header { margin-bottom: var(--s5); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
 h2 { font-size: 1.25rem; font-weight: 700; letter-spacing: -.025em; line-height: 1.1; }
-.lbl { font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; line-height: 1.3; color: var(--lbl); }
+.lbl { font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; line-height: 1.3; color: var(--hin); }
 .titel .lbl, .kz .lbl, .stamp.lbl { text-transform: none; }
-.sub { font-size: .75rem; letter-spacing: .01em; line-height: 1.4; color: var(--lbl); margin: var(--s2) 0 0; }
-.muted { color: var(--lbl); }
+.sub { font-size: .75rem; letter-spacing: .01em; line-height: 1.4; color: var(--hin); margin: var(--s2) 0 0; }
+.muted { color: var(--hin); }
 p.muted { font-size: .85rem; margin: var(--s3) 0 0; }
 .glut { color: var(--glut); }
 .blockfehler { font-size: .85rem; margin: var(--s2) 0; }
 .blau { color: var(--eis); }
 .big { font-size: 2rem; font-weight: 700; letter-spacing: -.025em; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.delta { font-size: .9rem; letter-spacing: -.005em; line-height: 1.35; color: var(--sec); font-variant-numeric: tabular-nums; }
+.delta { font-size: .9rem; letter-spacing: -.005em; line-height: 1.35; color: var(--hin); font-variant-numeric: tabular-nums; }
 /* Zonen */
 .zone { border-radius: var(--r); padding: var(--s5); border: 1px solid var(--border); }
 .zone.server { background: var(--bg); }
@@ -45,7 +45,7 @@ p.muted { font-size: .85rem; margin: var(--s3) 0 0; }
 .zonenkopf { display: flex; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); flex-wrap: wrap; padding-bottom: var(--s3); border-bottom: 1px solid var(--line); }
 .zone.server .zonenkopf h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--mint); margin-right: .55rem; vertical-align: .05em; }
 .zone.github .zonenkopf h2::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--eis); margin-right: .55rem; vertical-align: .05em; }
-.stand, .stamp { font-size: .75rem; letter-spacing: .01em; color: var(--lbl); font-variant-numeric: tabular-nums; line-height: 1.3; }
+.stand, .stamp { font-size: .75rem; letter-spacing: .01em; color: var(--hin); font-variant-numeric: tabular-nums; line-height: 1.3; }
 .stamp { display: grid; text-align: right; }
 .stamp span:empty { display: none; }
 #laufinfo { color: var(--txt); }
@@ -54,7 +54,7 @@ p.muted { font-size: .85rem; margin: var(--s3) 0 0; }
 .btn.lauf { height: 46px; min-height: 44px; padding: 0 1rem; border-color: var(--line); display: inline-flex; align-items: center; gap: var(--s2); font-size: .85rem; letter-spacing: .01em; }
 .btn.lauf svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .btn.lauf.laeuft svg { animation: dreh 1s linear infinite; }
-.btn[disabled] { color: var(--sec); cursor: default; }
+.btn[disabled] { color: var(--lbl); cursor: default; }
 button:active { transform: scale(.985); }
 @keyframes dreh { to { transform: rotate(360deg); } }
 /* Kopf der GitHub-Zone (13.09.2026): der Lagesatz als eigene Zeile über die volle Breite in seiner Grösse .f, darunter die
@@ -79,7 +79,7 @@ button:active { transform: scale(.985); }
    und das g stiess fast an die Zeile darunter. */
 .n { display: grid; gap: .75rem; align-content: start; min-width: 0; }
 .n b { display: block; font-size: 2rem; font-weight: 700; letter-spacing: -.035em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--eis); white-space: nowrap; }
-.n > span { font-size: .75rem; letter-spacing: .01em; color: var(--lbl); line-height: 1.3; }
+.n > span { font-size: .75rem; letter-spacing: .01em; color: var(--hin); line-height: 1.3; }
 /* Kopfspalte 3: Serie und Repos als zwei gleich grosse Zahlen, seit 26.09.2026 untereinander (vorher nebeneinander, die Lücke zur
    zweiten Spalte wirkte zufällig), linksbündig auf der Kante der dritten Kachel; jede gebaut wie Spalte 2 (.n). Der Abstand dazwischen
    bringt die Spalte auf die Höhe der Ringspalte. */
@@ -114,19 +114,19 @@ button:active { transform: scale(.985); }
 /* Segmente in der Akzentfarbe, abgestuft nur über die Deckkraft; der Rest in der gedämpften Farbe. Kein Farbwechsel. */
 .rseg { fill: none; stroke-width: 6; }
 .s1, .s2, .s3 { stroke: var(--eis); } .s1 { stroke-opacity: 1; } .s2 { stroke-opacity: .67; } .s3 { stroke-opacity: .33; }
-.srest { stroke: var(--lbl); }
+.srest { stroke: var(--graf); }
 .rlegende { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: .8rem minmax(0, max-content) auto auto; column-gap: var(--s2);
   row-gap: .4rem; align-items: center; font-size: .9rem; line-height: 1.35; color: var(--txt); min-width: 0; flex: 0 1 auto; }
 .rlegende li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .rlegende i.sw { width: .8rem; height: .8rem; border-radius: 2px; background: var(--eis); }
-.rlegende i.sw.s1 { opacity: 1; } .rlegende i.sw.s2 { opacity: .67; } .rlegende i.sw.s3 { opacity: .33; } .rlegende i.sw.srest { background: var(--lbl); }
+.rlegende i.sw.s1 { opacity: 1; } .rlegende i.sw.s2 { opacity: .67; } .rlegende i.sw.s3 { opacity: .33; } .rlegende i.sw.srest { background: var(--graf); }
 .rname { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Name zu Zahl 16 px (26.09.2026, zweiter Lauf; vorher 8 px, «6 weitere 73» klebte): zum Spaltenabstand --s2 kommen 8 px am Namen dazu. */
 .rlegende .rname { margin-right: var(--s2); }
-.ranteil { color: var(--lbl); font-variant-numeric: tabular-nums; text-align: right; }
+.ranteil { color: var(--hin); font-variant-numeric: tabular-nums; text-align: right; }
 /* Handlungsbedarf als dritte Spalte (25.09.2026): grosse Zahl, Unterzeile, bei mehreren Arten je Art eine gedämpfte Zeile als Sprunglink
    in den Block Handlungsbedarf; nicht messbare Arten stehen einmal gedämpft am Schluss («CI: Token ohne Leserecht Actions»). */
-.bhinweis { margin: 0; font-size: .75rem; line-height: 1.3; color: var(--lbl); }
+.bhinweis { margin: 0; font-size: .75rem; line-height: 1.3; color: var(--hin); }
 /* Serverzone: Lage und Dienste (Test 27.09.2026) ohne eigene Fläche direkt auf dem Zonengrund wie der Kopf der GitHub-Zone, auf
    denselben Spaltenkanten wie die Fussblöcke darunter: dieselbe Spaltenregel wie .fuss, damit beide bei derselben Breite umbrechen
    (vorher 1fr 1fr bis 820 px, .fuss brach schon bei rund 920 px auf eine Spalte). */
@@ -154,7 +154,7 @@ details.dienst summary a { font-weight: 600; }
 .tile.dienste .dname { grid-area: name; } .tile.dienste .dport { grid-area: port; } .tile.dienste .dzustand { grid-area: zustand; }   /* schlägt das spätere .palter { grid-area: alter } */
 /* Reserve in em für «nicht gemessen» (7.32em) und en «not measured» (6.37em), unabhängig von der Schrift des Geräts; die Spur wächst nur, wenn der Zustand vorkommt. */
 .dzustand .muted { display: inline-block; min-width: 8em; }
-.punkt { grid-area: punkt; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--lbl); align-self: center; }
+.punkt { grid-area: punkt; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--graf); align-self: center; }
 .punkt.mint { background: var(--mint); }
 .punkt.glut { background: var(--glut); }
 /* Aufklappdetail (20.11.2026): die Beschriftungsspalte so breit wie die längste Beschriftung, --s3 bis zum Wert wie Datum und Betreff im
@@ -250,10 +250,10 @@ details.dienst summary a { font-weight: 600; }
 .heute li > a { color: var(--txt); text-decoration: none; }
 .heute li > a:hover .hrepo { text-decoration: underline; }
 .hrepo { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hzahl, .rzahl { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; text-align: right; }
+.hzahl, .rzahl { font-variant-numeric: tabular-nums; text-align: right; }
 .heute .fbalken { width: auto; }
-.heute .uhr { font-size: .72rem; color: var(--lbl); font-variant-numeric: tabular-nums; }
-.heute-leer, .heute-rest { margin: var(--s3) 0 0; font-size: .8rem; line-height: 1.4; color: var(--lbl); }
+.heute .uhr { font-size: .72rem; color: var(--hin); font-variant-numeric: tabular-nums; }
+.heute-leer, .heute-rest { margin: var(--s3) 0 0; font-size: .8rem; line-height: 1.4; color: var(--hin); }
 /* Die Kopfzeile der Aufteilung («Heute in 5 Repos») steht seit 26.09.2026 als Metazeile in .kmeta (.delta.bezug.heute-kopf), die
    Liste beginnt direkt unter der Gruppe im Kachelabstand. */
 .tile.kpi .kmeta + .heute { margin-top: 0; }
@@ -266,17 +266,17 @@ details.dienst summary a { font-weight: 600; }
 /* «und N weitere Repos» klappt seit 04.10.2026 auf (details.gruppe wie «Ohne Commits diese Woche», ohne eigenen Inhalt): offen zeigt
    es die übrigen Zeilen in derselben Liste, damit sie auf denselben Spalten stehen. */
 .heute:has(+ details.heute-rest[open]) li.nur-schmal { display: grid; }
-.heute-rest > summary { color: inherit; }   /* die Restzeile behält die Farbe von .heute-rest, nicht --sec der allgemeinen summary */
+.heute-rest > summary { color: inherit; }   /* die Restzeile behält die Farbe von .heute-rest, nicht --hin der allgemeinen summary */
 /* Jüngste Commits unter der Aufteilung (25.09.2026): 12 px abgesetzt (die Kachel setzt --s2 zwischen ihre Kinder, der Rest
    kommt als margin), eine gedämpfte Zeile «Zuletzt», dann die Einträge im Raster der Aufteilung: Uhrzeit und Repo gedämpft, der
    Betreff in Textfarbe mit Ellipse. Nebeneinander so viele, wie heute_commit_plaetze rechnet, untereinander höchstens fünf. */
 .heute-zuletzt { margin-top: calc(12px - var(--s2)); display: grid; gap: .2rem; min-width: 0; }
-.heute-zuletzt > p { margin: 0; font-size: .8rem; line-height: 1.4; color: var(--lbl); }
+.heute-zuletzt > p { margin: 0; font-size: .8rem; line-height: 1.4; color: var(--hin); }
 .hcommits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto fit-content(7rem) minmax(0, 1fr);
   column-gap: var(--s3); row-gap: .2rem; font-size: .8rem; line-height: 1.4; color: var(--txt); min-width: 0; }
 .hcommits li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; min-width: 0; }
-.hzeit { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; color: var(--lbl); font-variant-numeric: tabular-nums; }
-.hcrepo { color: var(--lbl); }
+.hzeit { font-size: .72rem; color: var(--hin); font-variant-numeric: tabular-nums; }
+.hcrepo { color: var(--hin); }
 .hcrepo, .hcbetreff { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hcommits li.nur-schmal, .heute-zuletzt.nur-schmal { display: none; }
 @media (max-width: 820px) { .heute li.nur-schmal { display: grid; } .heute-rest { display: none; } }
@@ -284,7 +284,7 @@ details.dienst summary a { font-weight: 600; }
 /* Leerzustand: der Bereich unter der Vergleichszeile, ab derselben Oberkante wie die Liste, nimmt die Resthöhe der Kachel
    auf; der Satz steht darin senkrecht mittig und links. Die Liste bleibt oben bündig (seit 13.09.2026). */
 .tile.kpi .heute-leer { flex: 1; display: flex; align-items: center; }
-.tile.kpi .delta, .tile.kpi .delta.bezug { font-size: .75rem; line-height: 1.45; color: var(--lbl); }
+.tile.kpi .delta, .tile.kpi .delta.bezug { font-size: .75rem; line-height: 1.45; color: var(--hin); }
 /* Der Vergleichswert in der Vergleichszeile: 25.09.2026 in voller Textfarbe, seit 26.09.2026 auf Cédrics Wunsch in Akzentfarbe (ändert
    bewusst den Entscheid vom 20.09.2026, Akzent nur für den laufenden Wert). Beschriftung und Prozent bleiben gedämpft. */
 .tile.kpi .delta .vwert { color: var(--eis); }
@@ -294,7 +294,7 @@ details.dienst summary a { font-weight: 600; }
 .kmeta { display: grid; gap: 0; align-content: start; margin-top: var(--s2); min-height: calc(2 * .75rem * 1.45); min-width: 0; }
 /* Codezeilen «+45'997 / −11'300 Zeilen»: das Plus trägt die Akzentfarbe, das Minus bleibt gedämpft; kein Rot, kein Grün. */
 .zplus { color: var(--eis); }
-.zminus { color: var(--lbl); }
+.zminus { color: var(--hin); }
 /* Die Codezeile der Wochenkachel nennt seit dem 25.09.2026 nur die laufende Woche («40'269 Zeilen dazu, 9'504 entfernt»), die Vorwoche
    steht im title. Sie bleibt einzeilig, auch schmal: sonst hinge die Kachelhöhe und mit ihr der Platz der Heute-Kachel (heute_zeilen) an
    der Länge einer Zahl. Vorher vier Zahlen, die mit echten Werten auf zwei Zeilen umbrachen, und fest zwei Zeilen Höhe. */
@@ -307,7 +307,7 @@ details.dienst summary a { font-weight: 600; }
    x-Enden als HTML neben dem SVG, waagrechtes Raster als <line> darin. Im SVG steht weder Schrift
    noch ein Kreis, preserveAspectRatio="none" streckt es auf die Breite und würde beides verzerren. */
 .chart { display: flex; gap: var(--s2); margin-top: var(--s3); }
-.ylab { position: relative; width: 2.4rem; flex: none; font-size: .7rem; letter-spacing: .02em; color: var(--lbl); font-variant-numeric: tabular-nums; }
+.ylab { position: relative; width: 2.4rem; flex: none; font-size: .7rem; letter-spacing: .02em; color: var(--hin); font-variant-numeric: tabular-nums; }
 /* Gemessen: das Kästchen sitzt auf 0.1 px genau auf seiner Rasterlinie, aber die Ziffernmitte liegt
    0.55 px darunter, weil der Zeilenkasten (16.24 px) höher ist als die Ziffern und diese über der
    Grundlinie stehen. Der Ausgleich in em bleibt bei jeder Schriftgrösse richtig. */
@@ -342,7 +342,7 @@ details.dienst summary a { font-weight: 600; }
 .plot .hz { fill: none; stroke: var(--lbl); stroke-width: 1.25; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 /* Balken für Commits je Periode (27.09.2026, Rückblick und Detailkurve) in der Form der Mikro-Balken: gedämpft, der laufende Tag in
    Akzentfarbe, eine angebrochene Woche nur als Umriss in Akzentfarbe, leer als Grundstrich (bei einer angebrochenen in Akzentfarbe). */
-.plot .b { fill: var(--lbl); stroke: none; }
+.plot .b { fill: var(--graf); stroke: none; }
 /* Gleitender 7-Tage-Durchschnitt über den Tagesbalken (30.09.2026): voll in Textfarbe, hebt sich von den gedämpften Balken ab. */
 .plot .schnitt { fill: none; stroke: var(--txt); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 /* Tagesmittel der Vorwoche als waagrechte Referenz (Fenster Woche, 30.09.2026) und die laufende Periode heller mit title «läuft noch». */
@@ -350,7 +350,7 @@ details.dienst summary a { font-weight: 600; }
 .plot .b.laeuft { fill-opacity: .45; }
 .plot .b.jetzt, .plot .b.teil.leer { fill: var(--eis); }
 .plot .b.teil:not(.leer) { fill: none; stroke: var(--eis); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.xlab { position: relative; height: 1.2rem; font-size: .7rem; letter-spacing: .02em; color: var(--lbl); margin-top: var(--s1); font-variant-numeric: tabular-nums; }
+.xlab { position: relative; height: 1.2rem; font-size: .7rem; letter-spacing: .02em; color: var(--hin); margin-top: var(--s1); font-variant-numeric: tabular-nums; }
 .xlab span { position: absolute; white-space: nowrap; }
 .xlab span:last-child { transform: translateX(-100%); }
 /* Eine einzige Beschriftung spannt über die ganze Zeichenfläche und steht mittig, also unter dem einen Punkt (50 %); länger als die Fläche
@@ -380,7 +380,7 @@ details.dienst summary a { font-weight: 600; }
 .zmarke.vgl { color: var(--lbl); }
 /* Legende: Strich statt Punkt, wie die Vorlage ihn führt (.legend i.sw, .sub i.sw) */
 i.sw { width: 18px; height: 3px; border-radius: 2px; display: inline-block; vertical-align: middle; background: var(--eis); flex: none; margin-right: .1rem; }
-i.sw.balken { width: 6px; height: 10px; border-radius: 0; background: var(--lbl); }
+i.sw.balken { width: 6px; height: 10px; border-radius: 0; background: var(--graf); }
 i.sw.fein { height: 0; background: none; border-radius: 0; border-top: 2px dashed var(--lbl); }
 i.sw.schnitt { height: 2px; background: var(--txt); }
 i.sw.schnitt.ref { height: 0; background: none; border-radius: 0; border-top: 2px dashed var(--txt); }
@@ -449,29 +449,29 @@ details.prow > summary > .blockfehler { grid-column: 1 / -1; margin: 0; }
 /* Zahl rechtsbündig in einer eigenen Spur, das Delta beginnt in jeder Zeile auf derselben Kante. */
 .pwert { grid-area: wert; display: grid; grid-template-columns: 5ch auto; column-gap: .45rem; align-items: baseline; white-space: nowrap; }
 /* Fokus der Zeile (seit 05.11.2026): jeder Wert der Gruppe «Diese Woche aktiv» steht in Textfarbe, also Repo-Name, Commits, Alter und
-   Betreff (.pliste.aktiv); gedämpft in --lbl bleiben Delta, Mikrokurve, Befund und Chevron. Die Gruppe ohne Commits bleibt gedämpft. Kein Rot,
+   Betreff (.pliste.aktiv); Delta, Befund und die Gruppe ohne Commits stehen in --hin (hell Textfarbe, dunkel gedämpft), die Mikrokurve in --graf, der Chevron in --lbl. Kein Rot,
    kein Grün, auch nicht für das Vorzeichen des Deltas. */
-.pzahl { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
-.pwert .delta { font-size: .8rem; color: var(--lbl); }
+.pzahl { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
+.pwert .delta { font-size: .8rem; color: var(--hin); }
 .prow .mikro { grid-area: mikro; display: block; width: 120px; height: 20px; }
-.mikro rect { fill: var(--lbl); stroke: none; }
+.mikro rect { fill: var(--graf); stroke: none; }
 /* Der laufende Tag im Akzent (seit 27.09.2026 Tage statt Wochen), auch als Grundstrich bei null; die übrigen gedämpft. */
 .mikro rect.jetzt { fill: var(--eis); }
-.palter { grid-area: alter; color: var(--lbl); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.palter { grid-area: alter; color: var(--hin); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pliste.aktiv .pname, .pliste.aktiv .palter, details.dienst .palter { color: var(--txt); }
 .pbetreff { grid-area: betreff; color: var(--txt); }
 /* Befundangaben (02.10.2026): jede ist ein Sprunglink auf ihren Eintrag im Handlungsbedarf und trägt die Akzentfarbe des globalen a, ein
    frischer Zweig ohne Eintrag bleibt gedämpft. .8rem, weil es Akzent in 13.6 px auf der Seite nicht gibt: so übernimmt der Link die
    Kombination der Codezeilen (.zplus) und der Links im Aufklappdetail, der gedämpfte Rest die des Deltas der Zeile. */
-.pbefund { grid-area: befund; color: var(--lbl); font-size: .8rem; max-width: 16rem; }
+.pbefund { grid-area: befund; color: var(--hin); font-size: .8rem; max-width: 16rem; }
 /* Chevron in der Form von summary::before, am Zeilenende */
 .chev { grid-area: chev; justify-self: end; margin-right: 2px; width: 7px; height: 7px; border-right: 1.5px solid var(--lbl); border-bottom: 1.5px solid var(--lbl); transform: rotate(-45deg); transition: transform .2s var(--ease); }
 details.prow[open] .chev, details.dienst[open] .chev { transform: rotate(45deg); }
 /* Ruhend und stillliegend: die GANZE Zeile gedämpft in den Texträngen, nicht über opacity, damit der Kontrast
    messbar bleibt. Auch der Betreff, der in einer aktiven Zeile die volle Textfarbe trägt. */
-.prow.gedaempft .pname { color: var(--sec); font-weight: 500; }
-.prow.gedaempft .pzahl { color: var(--lbl); font-weight: 500; }
-.prow.gedaempft .pbetreff { color: var(--lbl); }
+.prow.gedaempft .pname { color: var(--hin); font-weight: 500; }
+.prow.gedaempft .pzahl { color: var(--hin); font-weight: 500; }
+.prow.gedaempft .pbetreff { color: var(--hin); }
 /* Detail: die Wochenkurve in der Grösse der früheren Karte, darunter Stand und letzte Commits. Die Marken tragen
    ihre Vorgabe --card, das ist wieder die Fläche unter ihnen. */
 /* Kurve links, Stand und Commits rechts, beide oben bündig; unter 700 px untereinander, Kurve zuerst. Der Stand behält
@@ -510,7 +510,7 @@ details.prow[open] .chev, details.dienst[open] .chev { transform: rotate(45deg);
 .pdetail .plot { padding-right: var(--s3); }
 .pdetail .xlab { margin-top: var(--s2); height: 1.4rem; }
 details { margin-top: var(--s2); }
-summary { cursor: pointer; font-size: .8rem; color: var(--sec); list-style: none; }
+summary { cursor: pointer; font-size: .8rem; color: var(--hin); list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary::before { content: ""; display: inline-block; width: 7px; height: 7px; border-right: 1.5px solid var(--lbl); border-bottom: 1.5px solid var(--lbl); transform: rotate(-45deg); margin: 0 .6rem 2px 0; transition: transform .2s var(--ease); }
 details[open] > summary::before { transform: rotate(45deg); }
@@ -523,7 +523,7 @@ details[open] > summary::before { transform: rotate(45deg); }
   row-gap: .2rem; font-size: .8rem; line-height: 1.6; color: var(--txt); }
 .commits li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
 .commits li > span:last-child { text-wrap: pretty; }
-.commits .datum { font-size: .72rem; color: var(--lbl); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.commits .datum { font-size: .72rem; color: var(--hin); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Rückblick */
 /* «Serie und Rekorde» oben ausgerichtet, auf der Oberkante der Grafik (25.09.2026, vorher mittig). */
 .rraster { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--s6); align-items: start; margin-top: var(--s3); }
@@ -547,7 +547,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 /* Farbmodus rechts im Kopf (der Sprachschalter daneben ist am 02.10.2026 entfallen). */
 .schalter { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .seg.modus { margin: 0; }
-.seg a, .seg button { font: inherit; background: none; border: 0; cursor: pointer; color: var(--sec); font-weight: 600; font-size: .8rem; letter-spacing: .01em; padding: .35rem .8rem; min-height: 30px; border-radius: 999px; white-space: nowrap; display: inline-flex; align-items: center; }
+.seg a, .seg button { font: inherit; background: none; border: 0; cursor: pointer; color: var(--hin); font-weight: 600; font-size: .8rem; letter-spacing: .01em; padding: .35rem .8rem; min-height: 30px; border-radius: 999px; white-space: nowrap; display: inline-flex; align-items: center; }
 .seg a:hover, .seg button:hover { text-decoration: none; color: var(--txt); }
 /* Aktives Segment jeder Segmentleiste (2.7.6): Akzentfarbe der Zahlen, Balken und des Rings, Schrift in der Farbe des Seitengrunds;
    Werte in tokens.css (--eis, --bg). Dieselben zwei Variablen nutzt die Vorabregel im Kopf (WAHL_KOPF). */
@@ -595,7 +595,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 /* shortcut: mit --s2 kürzt der längste Name auf sehr schmalen Geräten; ein Umbruch auf zwei Zeilen wäre die Alternative. */
 @media (max-width: 500px) { details.dienst summary, .pgruppe.spalten.dkopf { column-gap: var(--s2); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-.pwarn { margin: var(--s3) 0 0; font-size: .75rem; color: var(--lbl); }
+.pwarn { margin: var(--s3) 0 0; font-size: .75rem; color: var(--hin); }
 .pwarn a { color: inherit; }
 /* Kopfspalte 3 nur als Zusammenfassung (25.09.2026): Unterzeile und höchstens drei Artzeilen ohne Zwischenabstand. Die Mindesthöhe ist
    der volle Stand (Zahl, Abstand, vier Zeilen à .75rem × 1.3), 106.4 px bei 1280; die Ringspalte misst 111.59 px. So hängt die Höhe
@@ -618,7 +618,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .barten a { color: var(--txt); text-decoration: none; }
 .barten a:hover, .barten a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 .bunter { display: grid; min-width: 0; }
-.bunter > span { font-size: .75rem; letter-spacing: .01em; color: var(--lbl); line-height: 1.3; }
+.bunter > span { font-size: .75rem; letter-spacing: .01em; color: var(--hin); line-height: 1.3; }
 .bunter a { color: inherit; }
 .bunter a:hover { color: var(--eis); }
 /* Block Handlungsbedarf (seit 09.10.2026 dicht): unter dem Titel die Zeile der Arten mit 0 in der Schrift der Einzelheiten (.hbliste
@@ -654,17 +654,17 @@ details.hbeintrag > summary::before, details.heute-rest > summary::before { cont
 .hbw .mz { grid-template-columns: 7.5rem minmax(0, 1fr); }
 .hbtitel { margin: 0 0 .15rem; font-weight: 600; color: var(--txt); }
 .hbsumm { margin: 0 0 .2rem; color: var(--txt); overflow-wrap: anywhere; }
-.hbentw { margin-left: .5rem; padding: 0 .3rem; font-size: .7rem; font-weight: 400; color: var(--lbl); border: 1px solid var(--border); border-radius: 3px; }
+.hbentw { margin-left: .5rem; padding: 0 .3rem; font-size: .7rem; font-weight: 400; color: var(--hin); border: 1px solid var(--border); border-radius: 3px; }
 .hblinks { margin: .2rem 0 0; }
 .hblinks a { color: var(--eis); }
 .hbliste a { color: inherit; }
 .hbliste a:hover { color: var(--eis); }
 .hbliste .hbrepo { font-weight: 600; }
 .hbliste code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
-.hbrest { color: var(--lbl); }
+.hbrest { color: var(--hin); }
 /* Fusszeile (26.09.2026, für die freie Veröffentlichung): Copyright, Stand der GitHub-Daten und des Servers, Version; gedämpft, eine
    Zeile, die bei schmaler Breite umbricht. Die Form von vor 3f40bf6 ohne Linie: die Zonen darüber tragen schon Rahmen. */
-.fusszeile { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); font-size: .75rem; letter-spacing: .01em; line-height: 1.4; color: var(--lbl);
+.fusszeile { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); font-size: .75rem; letter-spacing: .01em; line-height: 1.4; color: var(--hin);
   font-variant-numeric: tabular-nums; }
 /* Umschalter der Kacheln 2 und 3 (30.09.2026): klein im Stil der Reiter, seit 01.10.2026 fest rechts oben auf Höhe der grossen Zahl,
    Titel und Vergleichszeile darunter über die volle Breite, unabhängig von der Länge des Titels.

@@ -2256,7 +2256,7 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         """Server hinter main (03.10.2026 als Unterzeilen): gedämpft «läuft <hash> · N hinter main», darunter je nicht ausgerollter Commit
         Hash gedämpft und Betreff, höchstens zwei Zeilen, voller Betreff im title (aus deploy.json, tools/deploy-stand.sh)."""
         d = k["server"]
-        # Hash gedämpft in .hzeit (Monospace, Zeitspalte von «Zuletzt»): .hbliste code in --lbl wäre ein Format, das sonst nirgends vorkommt.
+        # Hash in .hzeit (Zeitspalte von «Zuletzt», Textschrift mit Tabellenziffern): .hbliste code in gedämpfter Farbe wäre ein Format, das sonst nirgends vorkommt.
         zeilen = [(f'<span class="hbrest">{html.escape(t("hb.laeuft"))} <span class="hzeit" translate="no">{html.escape(d["tag"])}</span> · '
                    f'{html.escape(hinter_text("ps.hinter", d, k["branch"]))}</span>', "")]
         zeilen += [] if d.get("neuer") else [(f'<span class="hzeit" translate="no">{html.escape(z.get("sha", ""))}</span> '
@@ -2782,7 +2782,7 @@ WAHL_KOPF = ("<script>try{var w=document.documentElement,g=" + json.dumps(WAHL, 
              '<style>html[data-k2] .fenster[data-gruppe="k2"], html[data-k3] .fenster[data-gruppe="k3"], html[data-pd] .fenster[data-gruppe="pd"], '
              'html[data-rb] .rueckblick .fenster { visibility: hidden; } '
              f"{_WAHL_ZEIGEN} {{ visibility: visible; }} "
-             "html[data-rb] .rueckblick .reiter button[aria-pressed], html[data-pd] nav[data-gruppe=\"pd\"] button[aria-pressed] { background: none; color: var(--sec); } "
+             "html[data-rb] .rueckblick .reiter button[aria-pressed], html[data-pd] nav[data-gruppe=\"pd\"] button[aria-pressed] { background: none; color: var(--hin); } "
              f"{_WAHL_REITER} {{ background: var(--eis); color: var(--bg); }}</style>")
 
 

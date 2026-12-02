@@ -551,10 +551,10 @@ assert re.search(r"\.pbefund[^{]*\{\s*display: none", schmal), schmal
 # Commits. Alles andere ordnet ein und bleibt gedämpft; der Repo-Name bleibt der Akzentlink; eine ruhende Zeile
 # ist als Ganzes gedämpft, auch ihr Betreff.
 assert "color: var(--txt)" in " ".join(regeln[".pzahl"]) and "color: var(--txt)" in " ".join(regeln[".pbetreff"])
-for sel, farbe in ((".pwert .delta", "--lbl"), (".palter", "--lbl"), (".pbefund", "--lbl"), (".mikro rect", "--lbl")):
+for sel, farbe in ((".pwert .delta", "--hin"), (".palter", "--hin"), (".pbefund", "--hin"), (".mikro rect", "--graf")):
     assert f"var({farbe})" in " ".join(regeln[sel]), (sel, regeln.get(sel))
 assert "var(--lbl)" in " ".join(regeln[".chev"]) and "var(--eis)" not in " ".join(regeln[".pbefund"]), "Befund nicht mehr im Akzent"
-assert "color: var(--lbl)" in " ".join(regeln[".prow.gedaempft .pbetreff"]), regeln.get(".prow.gedaempft .pbetreff")
+assert "color: var(--hin)" in " ".join(regeln[".prow.gedaempft .pbetreff"]), regeln.get(".prow.gedaempft .pbetreff")
 assert "color: var(--eis)" in " ".join(regeln["a"]), "der Repo-Name bleibt der Akzentlink"
 # Genau zwei Regeln in der Zeile setzen die volle Textfarbe; kommt eine dritte dazu, ist der Fokus wieder weg.
 # .pmarke ist die Spitzenmarke der Grafiken, nicht Teil der Zeile.
@@ -630,11 +630,11 @@ assert "gap: var(--s4)" in " ".join(regeln[".hbliste"]) and "row-gap: .2rem" in 
 assert "-webkit-line-clamp: 2" in " ".join(regeln[".hbliste > li > .hbzwei"]), "Betreff höchstens zwei Zeilen"
 zeile_css = " ".join(regeln[".hbliste > li > *"])
 assert all(d in zeile_css for d in ("white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis", "min-width: 0")), zeile_css
-assert "color: var(--txt)" in " ".join(regeln[".hbliste"]) and "color: inherit" in " ".join(regeln[".hbliste a"]) and "color: var(--lbl)" in " ".join(regeln[".hbrest"]) \
+assert "color: var(--txt)" in " ".join(regeln[".hbliste"]) and "color: inherit" in " ".join(regeln[".hbliste a"]) and "color: var(--hin)" in " ".join(regeln[".hbrest"]) \
     and "monospace" in " ".join(regeln[".hbliste code"])
 # Ring: Segmente in der Akzentfarbe, abgestuft nur über die Deckkraft (1, .67, .33), der Rest gedämpft; keine andere Farbe.
 assert regeln[".s1"][0] == regeln[".s2"][0] == regeln[".s3"][0] == " stroke: var(--eis); " and regeln[".s1"][1:] == [" stroke-opacity: 1; "] and regeln[".s2"][1:] == [" stroke-opacity: .67; "] \
-    and regeln[".s3"][1:] == [" stroke-opacity: .33; "] and regeln[".srest"] == [" stroke: var(--lbl); "], {k: regeln.get(k) for k in (".s1", ".s2", ".s3", ".srest")}
+    and regeln[".s3"][1:] == [" stroke-opacity: .33; "] and regeln[".srest"] == [" stroke: var(--graf); "], {k: regeln.get(k) for k in (".s1", ".s2", ".s3", ".srest")}
 assert not re.search(r"(--glut|--mint|#[0-9a-fA-F]{3,6}|rgb)", " ".join(regeln[".rseg"] + regeln[".s1"] + regeln[".s2"] + regeln[".s3"] + regeln[".srest"])), "keine eigene Farbe je Segment"
 assert "glut" not in " ".join(d for sel, ds in regeln.items() if "befund" in sel or sel.startswith(".b") for d in ds), "keine Warnfarbe im Befundblock"
 # Mikrokurve seit 27.09.2026 als 30 Tagesbalken auf demselben Fenster der letzten 30 Kalendertage (vorher zwölf Wochen): je Zeile 30
@@ -674,7 +674,7 @@ with db.verbinden() as c2:
 assert len({tuple(x) for x in fenster_x.values()}) == 1, ("alle Zeilen auf denselben x-Werten", fenster_x)
 assert werte_roh["fernwerk-studio/ruhig"] == [0] * 22 + [1] + [0] * 7, ("ruhig: ein Commit vor sieben Tagen, ein Balken an seiner Stelle", werte_roh["fernwerk-studio/ruhig"])
 assert werte_roh["fernwerk-studio/archiv"] == [0] * 30, "archiv: ohne Commit im Fenster, 30 Grundstriche"
-assert " ".join(regeln[".mikro rect"]).count("fill: var(--lbl)") == 1, "gedämpft wie die Linie davor, Farbe als CSS, nicht als Attribut"
+assert " ".join(regeln[".mikro rect"]).count("fill: var(--graf)") == 1, "gedämpft wie die Linie davor, Farbe als CSS, nicht als Attribut"
 # Aufklappdetail: zuerst die Wochenkurve mit Zeiger, darunter das Raster des Stands und die letzten Betreffzeilen, auch beim ruhenden Repo.
 with db.verbinden() as c2:
     for r in ("fernwerk-studio/still", "fernwerk-studio/archiv"):
@@ -1377,12 +1377,12 @@ for anker_, repo, name, zahl, breite, uhr_ in eintraege:
 kh_auf = kh[:kh.index("</ul>") + 5]   # die Aufteilung; darunter steht seit 25.09.2026 die Commitliste
 assert "heute-rest" not in kh and "nur-schmal" not in kh_auf and "zbox" not in kh and "Noch kein Commit" not in kh and "Zuletzt gearbeitet" not in kh, kh
 assert '<span class="big mid">9</span>' in kh and '<div class="kmeta"><span class="delta bezug heute-kopf">Heute in 5 Repos</span></div><ul class="heute">' in kh, kh[:600]
-# Stylesheet: Name einzeilig mit Ellipse, Zahl in Monospace mit tabular-nums, Balken einfarbig und ohne Farbwechsel, unter 480 px
+# Stylesheet: Name einzeilig mit Ellipse, Zahl in der Textschrift mit tabular-nums (2.8.0, vorher Monospace), Balken einfarbig und ohne Farbwechsel, unter 480 px
 # fallen Balken und Uhrzeit weg.
 hrepo = " ".join(regeln[".hrepo"])
 assert "text-overflow: ellipsis" in hrepo and "white-space: nowrap" in hrepo, hrepo
 hzahl = " ".join(regeln[".hzahl"])
-assert "monospace" in hzahl and "tabular-nums" in hzahl, hzahl
+assert "monospace" not in hzahl and "tabular-nums" in hzahl, hzahl
 schmal480 = css[css.index("@media (max-width: 480px)"):]
 assert re.search(r"\.fbalken, \.heute \.uhr \{ display: none; \}", schmal480), schmal480[:400]
 assert "background: var(--eis)" in " ".join(regeln[".fbalken i"]) and not any("glut" in d for d in regeln[".fbalken i"]), regeln[".fbalken i"]
@@ -1452,7 +1452,7 @@ assert f'<details class="gruppe heute-rest"><summary>und {12 - (passt - 1)} weit
 assert re.search(r'</ul><details class="gruppe heute-rest"><summary>[^<]*<span class="chev" aria-hidden="true"></span></summary></details>', k12h), k12h[-300:]
 assert ".heute:has(+ details.heute-rest[open]) li.nur-schmal { display: grid; }" in (web.WEB / "style.css").read_text()
 assert "details.hbeintrag > summary::before, details.heute-rest > summary::before { content: none; }" in (web.WEB / "style.css").read_text(), "nur der Chevron rechts, Text auf der Namenskante"
-assert ".heute-rest > summary { color: inherit; }" in (web.WEB / "style.css").read_text(), "Restzeile in --lbl wie vor dem Aufklapper"
+assert ".heute-rest > summary { color: inherit; }" in (web.WEB / "style.css").read_text(), "Restzeile in --hin wie vor dem Aufklapper"
 assert "<details class=\"gruppe heute-rest\" open>" in web.kachel_block(dict(k12, offen=True)), "offen mit ?heute=offen"
 # Pfeil der Restzeile (2.7.4): zu nach rechts wie jeder .chev, offen (auch geladen mit ?heute=offen, open steht im HTML) nach oben;
 # die Regel steht nach der allgemeinen Drehung der Gruppen und gewinnt bei gleicher Spezifität.
@@ -1517,8 +1517,8 @@ hr = web.kachel_block(kr)
 assert kr["zuletzt"] == date(2026, 9, 16) and [tuple(x[1:3]) for x in liste_von(hr)] == [(datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(web.TZ).strftime("%H:%M"), r.split("/")[1]) for t, r, _ in roh_r[:5]], hr[-600:]
 assert "nach jetzt" in [b for _, _, b in roh_r][0] and "nach jetzt" in hr, "im Rückfall ist der ganze Tag das Fenster"
 assert sum(n for _, n, _ in kr["aufteilung"]) == len(roh_r) == len(kr["commits"]), "Aufteilung und Liste aus denselben Zeilen"
-# Stylesheet: Betreff einzeilig mit Ellipse, Uhrzeit Monospace und gedämpft, schmal ohne Repo-Spalte, Umschaltung nach Breite.
-assert all(d in " ".join(regeln[".hcbetreff"]) for d in ("white-space: nowrap", "text-overflow: ellipsis")) and "monospace" in " ".join(regeln[".hzeit"]) and "var(--lbl)" in " ".join(regeln[".hzeit"])
+# Stylesheet: Betreff einzeilig mit Ellipse, Uhrzeit in der Textschrift mit Tabellenziffern (2.8.0) und in --hin, schmal ohne Repo-Spalte, Umschaltung nach Breite.
+assert all(d in " ".join(regeln[".hcbetreff"]) for d in ("white-space: nowrap", "text-overflow: ellipsis")) and "monospace" not in " ".join(regeln[".hzeit"]) and "tabular-nums" in " ".join(regeln[".hzeit"]) and "var(--hin)" in " ".join(regeln[".hzeit"])
 assert ".hcrepo { display: none; }" in css[css.index("@media (max-width: 480px)"):], "unter 480 px ohne Repo-Spalte"
 assert "@media (max-width: 820px) { .hcommits li.nur-breit { display: none; } .hcommits li.nur-schmal { display: grid; } .heute-zuletzt.nur-schmal { display: grid; } }" in css
 # Blockisolation der Liste: bricht sie, bleibt die Aufteilung.
@@ -2054,7 +2054,7 @@ assert f'<p class="sub rlegende1" title="Zone {web.zonenname()}">' in seite() an
 # «Serie und Rekorde» oben ausgerichtet; der Bezugszeitraum steht seit 27.09.2026 gedämpft in normaler Schriftstärke im Titel.
 assert "align-items: start" in " ".join(regeln[".rraster"]) and "white-space: nowrap" in " ".join(regeln[".rlegende1"]), "Serie und Rekorde oben, Legende einzeilig"
 assert web.BALKEN_PX_H == {"gross": 13 * 16, "klein": 6 * 16, "mini": 6 * 16} and "height: 13rem" in " ".join(regeln[".chart.gross .plot svg"]) and "height: 6rem" in " ".join(regeln[".chart.mini .plot svg"]) and "height: 6rem" in " ".join(regeln[".chart.klein .plot svg"]), "Balkenhöhe folgt der CSS"
-assert "fill: var(--lbl)" in " ".join(regeln[".plot .b"]) and "fill: none" in " ".join(regeln[".plot .b.teil:not(.leer)"]) and "var(--eis)" in " ".join(regeln[".plot .b.jetzt"]), "Farben der Balken über CSS"
+assert "fill: var(--graf)" in " ".join(regeln[".plot .b"]) and "fill: none" in " ".join(regeln[".plot .b.teil:not(.leer)"]) and "var(--eis)" in " ".join(regeln[".plot .b.jetzt"]), "Farben der Balken über CSS"
 # Die Klammer trägt .lbl (keine eigene Typografie), nie .fenster: das Reiterskript blendet jedes
 # .fenster der Karte ohne passendes data-fenster aus. Im Titel ohne den Abstand aus .rraster .lbl.
 _rek = seite()[seite().index('<div class="rraster">'):]
@@ -2136,7 +2136,7 @@ assert "color: var(--eis)" in " ".join(regeln[".zmarke.voll"]) and "color: var(-
 # Die Fläche unter der laufenden Linie bleibt gedämpft, kein blauer Verlauf; die Mikrokurve bleibt gedämpft,
 # weil der Wert neben ihr in Textfarbe steht und nicht im Akzent.
 assert "fill: var(--flaeche)" in " ".join(regeln[".plot .flaeche"]), regeln.get(".plot .flaeche")
-assert "fill: var(--lbl)" in " ".join(regeln[".mikro rect"]), regeln.get(".mikro rect")
+assert "fill: var(--graf)" in " ".join(regeln[".mikro rect"]), regeln.get(".mikro rect")
 # Keine Regel der Grafik trägt den Akzent für eine Vergleichsreihe oder die Textfarbe für eine laufende.
 for sel in (".plot .hz", ".plot .l.teil", "i.sw.fein", ".zmarke.vgl"):
     assert "--eis" not in " ".join(regeln[sel]), (sel, "Vergleichsreihe im Akzent")
@@ -2172,6 +2172,22 @@ _paar = lambda name: re.search(rf"{name}: light-dark\((#[0-9A-Fa-f]{{6}}), (#[0-
 for _i, _modus in enumerate(("hell", "dunkel")):
     _a, _b = sorted((_lum(_paar("--eis")[_i]), _lum(_paar("--bg")[_i])), reverse=True)
     assert (_a + .05) / (_b + .05) >= 4.5, (_modus, round((_a + .05) / (_b + .05), 2))
+# Farbrollen (2.8.0): --hin für Hinweise, Achsen, Legenden und Vergleichswerte (hell gleich --txt, dunkel gedämpft), --lbl nur für die Beschriftung
+# vor einem Wert, Vergleichslinien, Chevron und den gesperrten Knopf, --graf für gedämpfte Flächen in Grafiken; --sec gibt es nicht mehr. Schrift
+# trägt je Modus mindestens 4.5:1 auf Fläche und Seitengrund, die Grafikfläche mindestens 3:1. Zahlen und Zeiten stehen in der Textschrift.
+_css = re.sub(r"/\*.*?\*/", "", (web.WEB / "style.css").read_text(), flags=re.S)
+_mit = lambda wert: sorted(sel.strip() for sel, dekl in re.findall(r"([^{}]+)\{([^{}]*)\}", _css) if wert in dekl)
+assert "--sec" not in tokens + _css + web.WAHL_KOPF, "--sec ist in --hin aufgegangen"
+assert _paar("--hin")[0] == _paar("--txt")[0] and _paar("--hin")[1] == _paar("--lbl")[1] != _paar("--txt")[1], "Hinweise hell in Textfarbe, dunkel im Beschriftungsgrau"
+assert _mit("var(--lbl)") == sorted([".btn[disabled]", ".dk", ".meta", ".mz .mk", ".plot .l.teil", ".plot .hz", ".zmarke.vgl", "i.sw.fein", ".chev",
+                                     ".ppaar:not(:last-child)::after", ".pmeta dt", "summary::before", ".liste .datum"]), _mit("var(--lbl)")
+assert _mit("var(--graf)") == sorted([".srest", ".rlegende i.sw.srest", ".punkt", ".plot .b", "i.sw.balken", ".mikro rect"]), _mit("var(--graf)")
+assert _mit("monospace") == [".hbliste code"], ("Monospace nur für Zweignamen", _mit("monospace"))
+_k = lambda a, b: (max(_lum(a), _lum(b)) + .05) / (min(_lum(a), _lum(b)) + .05)
+for _i, _modus in enumerate(("hell", "dunkel")):
+    for _name, _mindest in (("--txt", 4.5), ("--hin", 4.5), ("--lbl", 4.5), ("--graf", 3)):
+        for _grund in ("--card", "--bg"):
+            assert _k(_paar(_name)[_i], _paar(_grund)[_i]) >= _mindest, (_modus, _name, _grund, round(_k(_paar(_name)[_i], _paar(_grund)[_i]), 2))
 # Dienst-Detail (2.7.5): eine Zeilenhöhe (19 px) über der ersten Zeile, ganze Pixel; gemessen in Chrome bei allen sieben Diensten 19 px.
 _dd = re.search(r"\.ddetail \{[^}]*\}", (web.WEB / "style.css").read_text()).group(0)
 assert "padding: 1.1875rem 0 var(--s3)" in _dd and "line-height: 1.1875rem" in _dd, _dd
@@ -2818,7 +2834,7 @@ assert "gap: var(--lage-abstand)" in " ".join(regeln[".lage"]) and "--lage-absta
 # (2) Vergleichswert in Akzentfarbe, Beschriftung und Prozent gedämpft: der Wert im eigenen Element, das Prozent ausserhalb.
 vgl_l = re.findall(r'<span class="delta">([^<]*): <span class="vwert">([^<]*)</span>([^<]*)</span>', sl)
 assert [b for b, _, _ in vgl_l] == ["gestern", "7 Tage davor", "Vorwoche zum selben Zeitpunkt", "30 Tage davor", "Vormonat zum selben Zeitpunkt"] and all(p == "" or p.startswith(", ") for _, _, p in vgl_l), vgl_l
-assert regeln[".tile.kpi .delta .vwert"] == [" color: var(--eis); "] and "color: var(--lbl)" in " ".join(regeln[".tile.kpi .delta"])
+assert regeln[".tile.kpi .delta .vwert"] == [" color: var(--eis); "] and "color: var(--hin)" in " ".join(regeln[".tile.kpi .delta"])
 
 # (3) Serie und Repos untereinander in Kopfspalte 3: eine Spalte, zuerst die Serie, dann die Repos, jede gebaut wie Spalte 2 (.n mit b und span).
 paar_l = sl[sl.index('<div class="npaar">'):sl.index('<div class="tiles3">')]
@@ -2836,7 +2852,7 @@ assert kacheln_l[1].startswith('<span class="delta bezug paare" title="an 3 von 
 # Codezeile seit 20.11.2026 «Zeilen: +N / −M»: Beschriftung vorn, Plus im Akzent, Minus als Wert in Textfarbe, echtes Minuszeichen, die Summe aus eigenem SQL.
 zl_l = re.search(r'<span class="delta bezug zeilen" title="[^"]*">Zeilen: <span class="zplus">\+([\d’]+)</span> / <span class="kwert">−([\d’]+)</span></span>', sl)
 assert zl_l and (int(zl_l.group(1).replace("’", "")), int(zl_l.group(2).replace("’", ""))) == (plus_w, minus_w), (zl_l and zl_l.groups(), plus_w, minus_w)
-assert regeln[".zplus"] == [" color: var(--eis); "] and regeln[".zminus"] == [" color: var(--lbl); "] and "--glut" not in " ".join(regeln[".zplus"] + regeln[".zminus"])
+assert regeln[".zplus"] == [" color: var(--eis); "] and regeln[".zminus"] == [" color: var(--hin); "] and "--glut" not in " ".join(regeln[".zplus"] + regeln[".zminus"])
 assert "min-height: calc(2 * .75rem * 1.45)" in " ".join(regeln[".kmeta"]) and "margin-top: var(--s2)" in " ".join(regeln[".kmeta"]), regeln[".kmeta"]
 assert web.zeilen_text(1234, 56) == "+1’234 / −56 Zeilen" and "dazu" not in sl and "entfernt" not in sl
 with gilt_nb("en"), web.fmt.gilt(web.fmt.waehlen("en")):   # Oberflächensprache und Format-Locale sind getrennt (26.09.2026)
@@ -3184,8 +3200,8 @@ assert "details.dienst[open] .chev" in css_ and ".chev { grid-area: chev;" in cs
 assert ".tile.dienste .dname { grid-area: name; } .tile.dienste .dport { grid-area: port; } .tile.dienste .dzustand { grid-area: zustand; }" in css_, "ohne den Vorfahren gewinnt das spätere .palter, und Port, Zeit und Zustand liegen in einer Spur übereinander"
 # Farben: Textfarbe rein schwarz und weiss; in der aktiven Gruppe Name und Alter in Textfarbe, die ruhende bleibt gedämpft.
 assert "--txt: light-dark(#000000, #FFFFFF);" in (web.WEB / "tokens.css").read_text()
-assert ".pliste.aktiv .pname, .pliste.aktiv .palter, details.dienst .palter { color: var(--txt); }" in css_ and ".palter { grid-area: alter; color: var(--lbl);" in css_
-assert ".prow.gedaempft .pname { color: var(--sec);" in css_ and "color: var(--sec)" not in css_[css_.index(".ddetail {"):css_.index(".dz {")]
+assert ".pliste.aktiv .pname, .pliste.aktiv .palter, details.dienst .palter { color: var(--txt); }" in css_ and ".palter { grid-area: alter; color: var(--hin);" in css_
+assert ".prow.gedaempft .pname { color: var(--hin);" in css_ and "color: var(--hin)" not in css_[css_.index(".ddetail {"):css_.index(".dz {")]
 # Kanäle tragen Namen aus der Tabelle, in beiden Sprachen; eine fremde Quelle bleibt unter ihrem Schlüssel sichtbar.
 assert [web.kanal(q) for q in ("Debian:stable", "Debian:stable-updates", "Debian-Security:stable-security", "Docker CE:trixie", "Tailscale:pkgs.tailscale.com", "unbekannt", "Beispiel:eins")] \
     == ["Debian", "Debian-Updates", "Debian-Sicherheit", "Docker", "Tailscale", "unbekannt", "Beispiel:eins"]

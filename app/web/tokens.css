@@ -3,26 +3,28 @@
    erreicht «Dunkel auf hellem Gerät» nicht; Muster aus einem anderen eigenen Dienst (09.09.2026).
    Dunkel: Tokens einer eigenen Vorlage, abgeholt am 08.09.2026 per curl von der laufenden Seite einer eigenen
    Vorlage (:root im <style> der Startseite).
-   Hell: @primer/primitives 11.10.0, dist/css/functional/themes/light.css und die Basisskala in
-   src/tokens/base/color/light/light.json5 (am 11.09.2026 aus dem npm-Tarball gelesen, nicht von
-   primer.style, das nur das aktive Thema der Seite ausliefert). Zuordnung nach Rolle:
-   bgColor-muted als Canvas, bgColor-default als Fläche, fgColor-default/neutral-10/fgColor-muted
-   als die drei Textränge, fgColor-accent/-success/-severe für Blau, Mint und Glut, damit sie auf
-   Weiss und auf #F6F8FA mindestens 4.5:1 tragen (gemessen: 5.19/4.88, 5.08/4.77, 5.03/4.73). */
+   Hell: neutral wie Dunkel (02.12.2026), vorher die bläuliche Skala von @primer/primitives: Seitengrund fast Weiss, Fläche Weiss,
+   Rand und Spur in neutralem Grau, Akzent #1E69B8 im Farbton von #9CBCDE. Gemessen auf Weiss und auf #FCFCFC: Akzent 5.57/5.43,
+   Mint 5.08/4.95, Glut 5.03/4.91, Beschriftung 5.33/5.19; --graf 3.23/3.15 (Nicht-Text, mindestens 3:1).
+   Textränge: --txt für Werte; --hin für Hinweise, Achsen, Legenden und Vergleichswerte (hell gleich --txt, dunkel gedämpft);
+   --lbl für die Beschriftung vor einem Wert, Vergleichslinien, Chevron und den gesperrten Knopf. --graf für gedämpfte Flächen
+   in Grafiken (Balken, Ring-Rest, Mikrokurve, grauer Zustandspunkt), heller als die Schrift, damit sie den Akzent nicht überdecken.
+   Dunkel gemessen auf #141414 und #0A0A0A: --hin und --lbl 8.89/9.55, --graf 6.23/6.69, Glut 7.80/8.38. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#F6F8FA, #0A0A0A);                                    /* Canvas */
+  --bg: light-dark(#FCFCFC, #0A0A0A);                                    /* Canvas */
   --card: light-dark(#FFFFFF, #141414);                                  /* Fläche */
   --txt: light-dark(#000000, #FFFFFF);
-  --sec: light-dark(#454C54, #B4B4B4);
-  --lbl: light-dark(#59636E, #969696);
-  --line: light-dark(#D1D9E0B3, rgba(255, 255, 255, .09));               /* Trennlinie */
-  --border: light-dark(#D1D9E0, rgba(255, 255, 255, .08));               /* Rand */
-  --track: light-dark(#D1D9E0, rgba(255, 255, 255, .08));
+  --hin: light-dark(#000000, #B4B4B4);                                   /* Hinweis */
+  --lbl: light-dark(#6B6B6B, #B4B4B4);                                   /* Beschriftung vor einem Wert */
+  --graf: light-dark(#8F8F8F, #969696);                                  /* gedämpfte Fläche in Grafiken */
+  --line: light-dark(#DEDEDEB3, rgba(255, 255, 255, .09));               /* Trennlinie */
+  --border: light-dark(#DEDEDE, rgba(255, 255, 255, .08));               /* Rand */
+  --track: light-dark(#DEDEDE, rgba(255, 255, 255, .08));
   --raster: light-dark(rgba(31, 35, 40, .12), rgba(255, 255, 255, .12));  /* waagrechte Hilfslinien im SVG */
   --flaeche: light-dark(rgba(31, 35, 40, .1), rgba(242, 242, 242, .1));   /* Fläche unter der Kurve */
-  --glut: light-dark(#BC4C00, #D97757);                                  /* Warnfarbe, nur für Abweichungen im Serverteil */
-  --eis: light-dark(#0969DA, #9CBCDE);                                   /* Akzent: Links, Reiter, tragende Zahlen, Befund, Höchstwert, Fokus */
+  --glut: light-dark(#BC4C00, #E8964A);                                  /* Warnfarbe, nur für Abweichungen im Serverteil */
+  --eis: light-dark(#1E69B8, #9CBCDE);                                   /* Akzent: Links, Reiter, tragende Zahlen, Befund, Höchstwert, Fokus */
   --mint: light-dark(#1A7F37, #8FD3A0);                                  /* Zustand «läuft, letzter Lauf sauber» (Vorlage: .cap .fill, outdoor) */
   --done: light-dark(#25292E, #E6E6E6);                                  /* aktive Navigationspille */
   --r: 22px;                            /* Radius Karte */
