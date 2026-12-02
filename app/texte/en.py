@@ -58,6 +58,9 @@ T = {
     "fuss.github": lambda zeit: f"GitHub data from {zeit}",
     "fuss.server": lambda zeit: f"Server status from {zeit}",
     "fuss.version": lambda v: f"Version {v}",
+    "fuss.verfuegbar": lambda v: f"{v} available",
+    "fuss.demo": "Demo data, all names invented",
+    "seite.titel": lambda n: f"({n}) gitpuls" if n else "gitpuls",
 
     # Kurven
     "kurve.aria": lambda was, n, hoch, oben: f"{was}, {ez(n, 'value', 'values')}, maximum {hoch}, axis up to {oben}",

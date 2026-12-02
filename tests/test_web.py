@@ -3215,3 +3215,115 @@ kx_["zustand"]["quellen_auto"] = {}
 kx_["zustand"]["unattended_upgrades"] = False
 assert "Debian-Sicherheit: drei Updates offen" in web.server_lage(kx_)[0] and "Debian-Security" not in web.server_lage_block(kx_, jetzt)
 print("ok: Dienstzeile auf festen Spuren mit Chevron, ohne Sätze; Zustandswörter de und en; Kanalnamen aus der Tabelle")
+
+# ---- v2.9.0 ----
+# (a) Zahl im Tab-Titel: «(N) gitpuls», bei 0 «gitpuls». N ist die grosse Zahl Handlungsbedarf plus je Abweichung des Server-Lagesatzes
+# eins, offene Updates von Hand zusammen eins, ein veralteter Serverstand eins und je Block mit Fehlerzeile eins. Die Erwartung zählt die
+# Schritte von Hand: jeder Eingriff in server.json ist genau ein Befund mehr.
+titel_ = lambda h: re.search(r"<title>(.*?)</title>", h).group(1)
+titel_n = lambda h: int(m.group(1)) if (m := re.fullmatch(r"\((\d+)\) gitpuls", titel_(h))) else {"gitpuls": 0}[titel_(h)]
+kopfzahl_ = lambda h: int(re.search(r'<div class="n befunde"><b>(\d+)</b>', h).group(1))
+T9 = web.titel_zahl
+assert T9({"github": 2, "lage": 3, "stand": 1}, ("github", "lage", "stand"), []) == 6, "alle Teilzahlen bekannt"
+assert T9({"github": 0, "lage": 0, "stand": 0}, ("github", "lage", "stand"), []) == 0
+assert T9({"github": 2, "stand": 0}, ("github", "lage", "stand"), []) == 3 and T9({"github": 2, "lage": None, "stand": 0}, ("github", "lage", "stand"), []) == 3, "eine unbestimmbar: ein Befund, nie 0"
+assert T9({}, ("github", "lage", "stand"), []) == 3 and T9({"github": "viele", "lage": True, "stand": 1.5}, ("github", "lage", "stand"), []) == 3, "alle unbestimmbar"
+assert T9({"github": 2, "lage": 7, "stand": 1}, ("github",), []) == 2 and T9({}, ("github",), []) == 1, "ohne Serverzone zählt nur GitHub"
+assert T9({"github": 2}, ("github",), ["Projekte"]) == 3 and T9({}, ("github",), ["Befunde"]) == 1 and T9({}, ("github",), ["Befunde", "Projekte"]) == 2, "je Block mit Fehlerzeile eins, derselbe Ausfall einmal"
+with sprache.gilt("de"):
+    assert (sprache.t("seite.titel", ""), sprache.t("seite.titel", "3")) == ("gitpuls", "(3) gitpuls")
+with sprache.gilt("en"):
+    assert (sprache.t("seite.titel", ""), sprache.t("seite.titel", "12")) == ("gitpuls", "(12) gitpuls")
+web.SERVER.unlink(missing_ok=True)
+h9 = web.seite(jetzt=jetzt_zh)
+gh9 = kopfzahl_(h9)
+assert titel_n(h9) == gh9 and (gh9 > 0 or titel_(h9) == "gitpuls"), ("ohne Serverzone nur GitHub", titel_(h9), gh9)
+sauber9 = json.loads(json.dumps(sp_))
+sauber9["erhoben_utc"] = web.iso_utc(jetzt)
+sauber9["zustand"].update(neustart_noetig=False, pakete_upgradebar=0, pakete_quellen={}, quellen_auto={})
+def titel_mit(s_):
+    web.SERVER.write_text(json.dumps(s_))
+    h = web.seite(jetzt=jetzt_zh)
+    assert kopfzahl_(h) == gh9 and "blockfehler" not in h, "die GitHub-Zahl bleibt, kein Block bricht"
+    return titel_n(h) - gh9
+basis9 = titel_mit(sauber9)
+assert basis9 == len(web.server_lage(sauber9)[1]), "die Abweichungen des Lagesatzes, je eine"
+schritt9 = json.loads(json.dumps(sauber9))
+schritt9["zustand"]["neustart_noetig"] = True
+assert titel_mit(schritt9) == basis9 + 1, "eine Abweichung mehr im Lagesatz"
+schritt9["dienste"][0]["container"][0]["status"] = "exited"
+assert titel_mit(schritt9) == basis9 + 2, "zwei Abweichungen"
+schritt9["zustand"].update(pakete_upgradebar=5, pakete_quellen={"Docker CE:trixie": 3, "Tailscale:pkgs.tailscale.com": 2}, quellen_auto={})
+assert titel_mit(schritt9) == basis9 + 3, "offene Updates von Hand zählen einmal, nicht je Paket oder Quelle"
+schritt9["erhoben_utc"] = web.iso_utc(jetzt - timedelta(minutes=20))
+assert titel_mit(schritt9) == basis9 + 4, "ein veralteter Serverstand"
+web.SERVER.write_text("{kaputt")
+h9 = web.seite(jetzt=jetzt_zh)
+assert kopfzahl_(h9) == gh9 + 1 == titel_n(h9), "ein unlesbarer Serverstand zählt einmal, als Messlücke in der grossen Zahl"
+# Fehlt ist nie 0: bricht der Block, der eine Teilzahl anzeigt, ist sie unbestimmbar und zählt als ein Befund.
+def gebrochen(*namen):
+    alt = {n: getattr(web, n) for n in namen}
+    for n in namen:
+        setattr(web, n, lambda *a, **k: (_ for _ in ()).throw(KeyError("nachgestellt")))
+    try:
+        return web.seite(jetzt=jetzt_zh)
+    finally:
+        for n, f in alt.items():
+            setattr(web, n, f)
+web.SERVER.unlink()
+h9 = gebrochen("befunde_html")
+assert titel_(h9) == "(1) gitpuls" and 'data-block="Befunde"' in h9, ("ohne Serverzone, GitHub unbestimmbar", titel_(h9))
+web.SERVER.write_text(json.dumps(sauber9))
+assert titel_n(gebrochen("server_lage")) == gh9 + 1, "eine Teilzahl unbestimmbar, die übrigen bekannt"
+assert titel_n(gebrochen("befunde_html", "server_lage", "server_stand_block")) == 3, "alle unbestimmbar"
+assert titel_n(gebrochen("projekte_block")) == gh9 + basis9 + 1, "ein Block mit Fehlerzeile ohne Teilzahl zählt eins"
+web.SERVER.unlink()
+print("ok: Zahl im Tab-Titel aus den angezeigten Teilzahlen, unbestimmbar zählt als ein Befund")
+
+# (b) Selbst neu laden: der Takt ist das Raster von deploy/gitpuls-server.timer, die Seite trägt ihn als T.takt_s; auch im Hintergrund
+# (setInterval), sofort, wenn ein Tab mit älterem Stand sichtbar wird, und nicht, solange ein Sammellauf läuft.
+raster9 = int(re.search(r"^OnCalendar=\*:0/(\d+)$", (web.WEB.parent.parent / "deploy" / "gitpuls-server.timer").read_text(), re.M).group(1))
+assert web.SEITE_TAKT_S == raster9 * 60 == 300, (web.SEITE_TAKT_S, raster9)
+sk9 = web.skript()
+assert '"takt_s": 300' in sk9 and "setInterval(neuLaden,T.takt_s*1000)" in sk9
+assert "document.addEventListener('visibilitychange',function(){if(!document.hidden&&Date.now()-geladen>=T.takt_s*1000)neuLaden();})" in sk9
+assert "neuLaden=function(){if(!(kn&&kn.classList.contains('laeuft')))location.reload();}" in sk9, "während eines Sammellaufs lädt nur poll neu"
+# (c) Zustand je Tab: offene Projekt- und Dienstzeilen und die Scrollposition in sessionStorage, geschrieben bei jedem Verlassen der Seite,
+# gelesen nur nach einem Neuladen; die Zustände der Adresse (ruhend, heute, handlung, rueckblick) stehen nicht darin.
+assert "var MERK='gitpuls-zustand',ZEILEN='details.prow,details.dienst';" in sk9
+assert "addEventListener('pagehide',function(){" in sk9 and "sessionStorage.setItem(MERK,JSON.stringify({offen:o,y:scrollY}))" in sk9
+assert "if(alt&&nav&&nav.type==='reload'){" in sk9 and "if(alt.offen.indexOf(zeilenSchluessel(d))>=0)d.open=true;" in sk9 and "scrollTo(0,alt.y)" in sk9
+merk9 = sk9[sk9.index("var MERK="):sk9.index("// Selbst neu laden")]
+assert not any(w in merk9 for w in ("gruppe", "hbeintrag", "ruhend", "heute-rest", "localStorage", "replaceState")), "was in der Adresse steht, bleibt dort"
+assert all(f"q.set('{p_}'" in sk9 or f"['{p_}'," in sk9 for p_ in ("handlung", "ruhend", "heute")) and "q.set(nav.dataset.param,f)" in sk9
+print("ok: Seite lädt im Raster des Serverstands selbst neu, Zeilen und Scrollposition je Tab gemerkt")
+
+# (d) Hinweis auf eine neuere Fassung in der Fusszeile (fremde Daten): kein Messwert, gleiche, höhere und tiefere Fassung, fremde Formen,
+# unlesbare Datei; ist die laufende Version keine Fassung (Bau aus dem Checkout), steht nie ein Hinweis. Nie ein Blockfehler, nie ein
+# Eintrag im Handlungsbedarf.
+def fuss9(version, datei=None, sprache_="de"):
+    web.FASSUNG.unlink(missing_ok=True)
+    if datei is not None:
+        web.FASSUNG.write_text(datei if isinstance(datei, str) else json.dumps(datei))
+    alt, web.VERSION = web.VERSION, version
+    try:
+        h = web.seite(jetzt=jetzt_zh, sprache=sprache_)
+    finally:
+        web.VERSION = alt
+        web.FASSUNG.unlink(missing_ok=True)
+    assert "blockfehler" not in h and kopfzahl_(h) == gh9, (version, datei)
+    return re.search(r'<footer class="fusszeile">(.*?)</footer>', h).group(1)
+link9 = '<a href="https://github.com/cidix/gitpuls/blob/main/CHANGELOG.md" target="_blank" rel="noopener">'
+assert fuss9("2.8.0").endswith("<span>Version 2.8.0</span>"), "kein Messwert"
+assert fuss9("2.8.0", {"neueste": "2.8.0", "gemessen": web.iso_utc(jetzt)}).endswith("<span>Version 2.8.0</span>"), "gleiche Fassung"
+assert fuss9("2.8.0", {"neueste": "2.7.7", "gemessen": web.iso_utc(jetzt)}).endswith("<span>Version 2.8.0</span>"), "tiefere Fassung"
+assert fuss9("2.8.0", {"neueste": "2.9.0", "gemessen": web.iso_utc(jetzt)}).endswith(f"<span>Version 2.8.0, {link9}2.9.0 verfügbar</a></span>"), "höhere Fassung"
+assert fuss9("2.8.0", {"neueste": "2.9.0", "gemessen": web.iso_utc(jetzt)}, "en").endswith(f"<span>Version 2.8.0, {link9}2.9.0 available</a></span>")
+assert fuss9("2.9.0", {"neueste": "2.10.0"}).endswith(f"<span>Version 2.9.0, {link9}2.10.0 verfügbar</a></span>"), "als Zahlen verglichen, nicht als Text"
+assert fuss9("v2.8.0", {"neueste": "2.9.0"}).endswith(f"<span>Version v2.8.0, {link9}2.9.0 verfügbar</a></span>")
+for fremd9 in ({"neueste": "2.9.0-rc1"}, {"neueste": "neu"}, {"neueste": 3}, {"neueste": None}, {}, ["2.9.0"], "{kaputt", "", "null", '"2.9.0"'):
+    assert fuss9("2.8.0", fremd9).endswith("<span>Version 2.8.0</span>"), ("fremde Form oder unlesbar", fremd9)
+for commit9 in ("401f3a0", "unbekannt", "2.8", "main"):
+    assert fuss9(commit9, {"neueste": "9.9.9"}).endswith(f"<span>Version {commit9}</span>"), ("keine Fassung in dieser Form", commit9)
+assert "Version" not in fuss9("", {"neueste": "9.9.9"}) and "9.9.9" not in fuss9("", {"neueste": "9.9.9"}), "ohne Version kein Hinweis"
+print("ok: Fusszeile nennt eine neuere Fassung mit Link auf das Changelog, fremde und unlesbare Messwerte ergeben keinen Hinweis")

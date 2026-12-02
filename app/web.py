@@ -8,6 +8,7 @@ GET /gesund    baut die Seite auf: 200 «ok», 503 «blockfehler: …», sobald 
                eine unlesbare Datenbank bricht vor den Blöcken ab und ergibt 500
 POST /lauf     startet den Sammler als Unterprozess (202); 409 läuft schon, 429 Sperrfrist 60 s
 GET /lauf/status  Zustand, Phase, Start, Ende, Exit aus /data/lauf.json, das der Sammler schreibt
+Mit GITPULS_DEMO=1 der mitgelieferte Demodatensatz statt der eigenen Daten (app/demo.py): kein Sammellauf, POST /lauf antwortet 403.
 """
 import calendar
 import hashlib
@@ -30,7 +31,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 from zoneinfo import TZPATH, ZoneInfo
 
-from app import db
+from app import demo
+
+DEMO = demo.einrichten()   # vor dem Import von db: im Demo-Modus zeigt db.DB auf den temporären Ordner des Datensatzes, nie auf GITPULS_DB
+from app import db  # noqa: E402
 from app import format as fmt
 from app.kennzahlen import rekorde, serien
 from app.sprache import STANDARD, TABELLEN, aktiv, gilt, t
@@ -201,9 +205,11 @@ KARENZ_H = 24
 DEPLOY = db.DB.parent / "deploy.json"   # schreibt tools/deploy-stand.sh auf dem Host
 LAUF = db.DB.parent / "lauf.json"       # schreibt app/sammler.py, auch bei den Läufen des Timers
 TOKEN = db.DB.parent / "token.json"     # schreibt app/sammler.py::token_messen, Ablaufdatum des Tokens
+FASSUNG = db.DB.parent / "fassung.json" # schreibt app/sammler.py::fassung_messen, die höchste veröffentlichte Fassung
 TOKEN_WARNUNG = timedelta(days=14)      # ab dieser Restlaufzeit und nach Ablauf ein Eintrag im Handlungsbedarf (Harte Grenzen, PAT)
 SERVER = db.DB.parent / "server.json"   # schreibt tools/server-stand auf dem Host, alle 5 Minuten; kein zweiter Weg
 SERVER_ALT_S = 15 * 60                  # Warnzeile ab diesem Alter: drei verpasste Raster des Timers
+SEITE_TAKT_S = 5 * 60                   # die Seite lädt in diesem Abstand selbst neu: das Raster von deploy/gitpuls-server.timer (v2.9.0)
 KETTEN = ("INPUT", "DOCKER-USER")       # die zwei Ketten, die tools/server-stand zählt
 SPERRE_S = 60                           # der Sammler zieht GitHub-Anfragen, deshalb länger als in der Vorlage (15 s)
 lauf_lock = threading.Lock()
@@ -251,6 +257,8 @@ def sekunden_seit(iso_s, jetzt):
 
 
 def lauf_starten():
+    if DEMO:   # der Demodatensatz steht fest: kein Sammellauf, keine Anfrage an GitHub, weder per Knopf noch per Takt
+        return 403, {"fehler": "Demo-Modus, kein Sammellauf"}
     with lauf_lock:
         s = lauf_status()
         if s["zustand"] == "laeuft":
@@ -381,13 +389,13 @@ function poll(){setTimeout(function(){status().then(function(s){
   if(s.zustand==='laeuft'){laeuft(s);poll();return;}
   if(s.fertig&&s.fertig>=t0){if(s.exit===0)location.reload();else{bereit();info.textContent=T.fehler+(s.fehler||'Exit '+s.exit);}}else poll();
 }).catch(poll);},1000);}
-kn.addEventListener('click',function(){kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
+if(kn){kn.addEventListener('click',function(){kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
   if(x[0]===202){t0=x[1].gestartet;laeuft({start:t0,phase:T.startet});poll();}
   else if(x[0]===409){t0=x[1].start;laeuft({start:t0});poll();}
   else if(x[0]===429){sperre(x[1].sperre_s);}
   else{bereit();info.textContent=x[1].fehler||('HTTP '+x[0]);}
 }).catch(function(e){bereit();info.textContent=T.kein_lauf+e.message;});});
-status().then(function(s){if(s.zustand==='laeuft'){t0=s.start;laeuft(s);poll();}else if(s.sperre_s)sperre(s.sperre_s);else if(s.exit&&s.fehler)info.textContent=T.gescheitert+s.fehler;}).catch(function(){});
+status().then(function(s){if(s.zustand==='laeuft'){t0=s.start;laeuft(s);poll();}else if(s.sperre_s)sperre(s.sperre_s);else if(s.exit&&s.fehler)info.textContent=T.gescheitert+s.fehler;}).catch(function(){});}
 
 // Ablese-Zeiger, eine Funktion für alle Grafiken, Form aus einem anderen eigenen Dienst (am 12.09.2026 gelesen):
 // zeiger() trägt die Ereignisse einer Zeichenfläche, der Rest setzt Linie, Marken und Kopfzeile.
@@ -475,6 +483,21 @@ function dienstSpuren(){[['--dname','.dname,.pname'],['--dport','.dport'],['--dz
   dienste.querySelectorAll(p[1]).forEach(function(e){var r=document.createRange();r.selectNodeContents(e);m=Math.max(m,r.getBoundingClientRect().width);});
   dienste.style.setProperty(p[0],Math.ceil(m*10)/10+'px');});}
 if(dienste){dienstSpuren();matchMedia('(max-width: 700px)').addEventListener('change',dienstSpuren);}
+// Zustand je Tab (v2.9.0): aufgeklappte Projekt- und Dienstzeilen und die Scrollposition überstehen jedes Neuladen, auch das nach dem Knopf.
+// Geschrieben bei pagehide in sessionStorage, gelesen nur nach einem Neuladen; was in der Adresse steht (ruhend, heute, handlung,
+// rueckblick), bleibt dort. Eine Dienstzeile hat keine id, ihr Schlüssel ist der Name.
+var MERK='gitpuls-zustand',ZEILEN='details.prow,details.dienst';
+function zeilenSchluessel(d){return d.id||'dienst:'+((d.querySelector('.pname')||{}).textContent||'');}
+try{var nav=performance.getEntriesByType('navigation')[0],alt=JSON.parse(sessionStorage.getItem(MERK)||'null');
+  if(alt&&nav&&nav.type==='reload'){document.querySelectorAll(ZEILEN).forEach(function(d){if(alt.offen.indexOf(zeilenSchluessel(d))>=0)d.open=true;});scrollTo(0,alt.y);}
+}catch(e){}
+addEventListener('pagehide',function(){try{var o=[];document.querySelectorAll(ZEILEN).forEach(function(d){if(d.open)o.push(zeilenSchluessel(d));});
+  sessionStorage.setItem(MERK,JSON.stringify({offen:o,y:scrollY}));}catch(e){}});
+// Selbst neu laden (v2.9.0) im Raster des Serverstands (T.takt_s), auch in einem Tab im Hintergrund; wird ein Tab sichtbar und ist sein
+// Stand älter, lädt er sofort. Solange ein Sammellauf läuft (Knopf mit Klasse laeuft), lädt nur dessen eigene Logik (poll) neu.
+if(T.takt_s){var geladen=Date.now(),neuLaden=function(){if(!(kn&&kn.classList.contains('laeuft')))location.reload();};
+  setInterval(neuLaden,T.takt_s*1000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&Date.now()-geladen>=T.takt_s*1000)neuLaden();});}
 })();
 </script>"""
 
@@ -1624,6 +1647,20 @@ def zeitspanne(sek):
 _blockfehler = ContextVar("gitpuls_blockfehler")
 
 
+# Teilzahlen für den Tab-Titel (v2.9.0), je Anfrage: jeder Block legt die Zahl ab, die er selbst anzeigt (befunde_html die grosse Zahl
+# Handlungsbedarf, server_lage_block Abweichungen und Updates von Hand, server_stand_block den veralteten Stand). Nichts wird für den
+# Titel ein zweites Mal gerechnet.
+_titelteile = ContextVar("gitpuls_titelteile")
+
+
+def titel_zahl(teile, erwartet, fehler):
+    """N für «(N) gitpuls»: die Summe der Teilzahlen aus `erwartet` plus je Block mit Fehlerzeile eins. Eine Teilzahl, die ihr Block nicht
+    abgelegt hat, ist unbestimmbar und zählt als ein Befund, nie als 0 (fehlt ist nie 0). Ihr Block trägt dann selbst eine Fehlerzeile,
+    deshalb das Maximum statt der Summe: derselbe Ausfall zählt einmal."""
+    bekannt = [teile[k] for k in erwartet if isinstance(teile.get(k), int) and not isinstance(teile.get(k), bool)]
+    return sum(bekannt) + max(len(erwartet) - len(bekannt), len(fehler))
+
+
 def block(name, fn, *args):
     """Ein Block für sich: eine Ausnahme ergibt an seiner Stelle eine Zeile in Warnfarbe, der Rest der Seite bleibt,
     Antwort 200; der vollständige Traceback geht ins Container-Log. Anlass: KeyError 'bild' am 11.09.2026 nahm
@@ -1642,7 +1679,9 @@ def server_stand_block(s, jetzt):
     alter_min = int((jetzt - erhoben).total_seconds() // 60)
     e = erhoben.astimezone(TZ)
     stand = t("sv.stand", fmt.zeitpunkt(e), alter_min)
-    if alter_min * 60 > SERVER_ALT_S:
+    alt = alter_min * 60 > SERVER_ALT_S
+    _titelteile.get({})["stand"] = int(alt)
+    if alt:
         stand = f'<span class="glut">{stand}{t("sv.alt", SERVER_ALT_S // 60)}</span>'
     return f'<span class="stand">{stand}</span>'
 
@@ -1654,10 +1693,11 @@ def boot_von(s):
 
 def server_lage_block(s, jetzt):
     """Lagesatz und die eine Zahl, die heute zählt: die erste Grösse über ihrer Schwelle, sonst die Laufzeit."""
-    satz, _ = server_lage(s)
+    satz, ab = server_lage(s)
     m, z = s["maschine"], s["zustand"]
     boot = boot_von(s)
     hand = von_hand(z)
+    _titelteile.get({})["lage"] = len(ab) + bool(hand)   # je Abweichung eins, offene Updates von Hand zusammen eins
     # Eine nicht gemessene Grösse (null in server.json) steht nie über ihrer Schwelle.
     anteil = lambda belegt, gesamt: z[belegt] / m[gesamt] if z.get(belegt) is not None and m.get(gesamt) else 0
     ram_anteil, platte_anteil = anteil("ram_belegt_bytes", "ram_bytes"), anteil("platte_belegt_bytes", "platte_bytes")
@@ -2159,6 +2199,7 @@ def befunde_html(handlungen, karten=(), token=None):
     da = [(zahlen[a], a, s_) for a, s_ in BEFUND_ARTEN if zahlen[a]]
     luecken = messluecken()
     gesamt = sum(n for n, _, _ in da) + bool(token) + len(luecken)   # `token`: der nahe Ablauf des Tokens (token_warnung), ein Punkt vor allen Arten
+    _titelteile.get({})["github"] = gesamt
     # Seit 04.10.2026 wieder wie vor dem 02.10.2026: je Art mit Befund eine Zeile mit Zahl, ein Sprunglink auf ihre Spalte im Block
     # («4 Repos mit Sicherheitswarnungen, 4 zur Laufzeit»), keine Repos. Die Höhe hängt damit nur an der Zahl der Arten, nie der Befunde.
     if not gesamt:
@@ -2818,16 +2859,46 @@ def zeitpunkt(iso_s):
     return fmt.zeitpunkt(datetime.fromisoformat(iso_s.replace("Z", "+00:00")).astimezone(TZ))
 
 
+# Hinweis auf eine neuere Fassung (v2.9.0): der Sammler legt die höchste Fassung der Tag-Liste nach fassung.json. Fremde Daten: fehlt die
+# Datei, ist sie unlesbar oder in anderer Form, steht kein Hinweis und nichts im Handlungsbedarf; ist die laufende Version keine Fassung
+# dieser Form (Bau aus dem Checkout, die Version ist dann ein Commit), ebenso.
+CHANGELOG_URL = "https://github.com/cidix/gitpuls/blob/main/CHANGELOG.md"
+FASSUNG_FORM = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+
+
+def fassung(text):
+    """(Zahl, Zahl, Zahl) aus «2.9.0» oder «v2.9.0», sonst None."""
+    m = FASSUNG_FORM.fullmatch(text.strip()) if isinstance(text, str) else None
+    return tuple(map(int, m.groups())) if m else None
+
+
+def neuere_fassung():
+    """Die höchste veröffentlichte Fassung als Text, wenn sie über der laufenden liegt, sonst None."""
+    laufend = fassung(VERSION)
+    if not laufend:
+        return None
+    try:
+        neu = fassung(json.loads(FASSUNG.read_text()).get("neueste"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return ".".join(map(str, neu)) if neu and neu > laufend else None
+
+
 def fusszeile(c, server, jetzt):
     """Copyright mit Jahr und Inhaber, Stand der GitHub-Daten (letzter Sammellauf wie stand_block), Serverstand nur mit Serverzone
-    (server.json lesbar), dann die Version. Ein eigener Block in der Isolation."""
+    (server.json lesbar), dann die Version, mit einer neueren Fassung dahinter «<Fassung> verfügbar» als Link auf das Changelog, im
+    Demo-Modus zuletzt der Hinweis auf die Demodaten. Ein eigener Block in der Isolation."""
     lauf = c.execute("SELECT beendet_utc FROM laeufe ORDER BY beendet_utc DESC LIMIT 1").fetchone()
     teile = [t("fuss.copyright", fmt.jahr(jetzt)), t("fuss.github", zeitpunkt(lauf["beendet_utc"])) if lauf else t("stand.keiner")]
     if server:
         teile.append(t("fuss.server", zeitpunkt(server["erhoben_utc"])))
-    if VERSION:
-        teile.append(t("fuss.version", VERSION))
     html_ = "".join(f"<span>{html.escape(x)}</span>" for x in teile)
+    if VERSION:
+        neu = neuere_fassung()
+        hinweis = f', <a href="{CHANGELOG_URL}" target="_blank" rel="noopener">{html.escape(t("fuss.verfuegbar", neu))}</a>' if neu else ""
+        html_ += f"<span>{html.escape(t('fuss.version', VERSION))}{hinweis}</span>"
+    if DEMO:
+        html_ += f"<span>{html.escape(t('fuss.demo'))}</span>"
     return html_.replace("gitpuls.com", '<a href="https://gitpuls.com" target="_blank" rel="noopener">gitpuls.com</a>', 1)
 
 
@@ -2852,6 +2923,8 @@ def skript():
     zone = getattr(TZ, "key", "") or ""
     if zone and not zone.startswith("/") and zonenpfad(zone):
         texte["zone"] = zone
+    if not DEMO:   # der Demodatensatz steht fest, dort gibt es nichts neu zu laden
+        texte["takt_s"] = SEITE_TAKT_S
     return SKRIPT.replace("/*TEXTE*/", json.dumps(texte, ensure_ascii=False))
 
 
@@ -2862,10 +2935,12 @@ def seite(jetzt=None, rueckblick="30", ruhend=False, sprache=None, lang_param=Fa
     der Blöcke auf, die in diesem Aufbau gebrochen sind."""
     sp = sprache or STANDARD
     marke = _blockfehler.set([] if fehler is None else fehler)
+    marke_titel = _titelteile.set({})
     try:
         with gilt(sp), fmt.gilt(fmt.waehlen(sp, accept)):
             return _seite(jetzt, rueckblick, ruhend, lang_param, handlung, heute_offen)
     finally:
+        _titelteile.reset(marke_titel)
         _blockfehler.reset(marke)
 
 
@@ -2883,8 +2958,12 @@ def _seite(jetzt, rueckblick, ruhend, lang_param, handlung_offen=frozenset(), he
         rueckblick = block("Rückblick", rueckblick_block, c, heute, jetzt, rueckblick)
         fuss = block("Fusszeile", fusszeile, c, s_daten, jetzt)
     sprache = aktiv()
+    # Zahl im Tab-Titel (v2.9.0): GitHub immer, die Serverzone nur mit lesbarer server.json (eine unlesbare zählt schon als Messlücke im
+    # Handlungsbedarf, ohne Datei gibt es keine Serverzone).
+    n = titel_zahl(_titelteile.get(), ("github",) + (("lage", "stand") if s_daten else ()), _blockfehler.get())
+    knopf = "" if DEMO else f'<button class="btn lauf" id="lauf" type="button" title="{t("lauf.title")}">{KREISPFEIL}<span class="wort">{t("lauf.knopf")}</span></button>'
     return f"""<!doctype html><html lang="{sprache}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>gitpuls</title><meta name="color-scheme" content="light dark">
+<title>{html.escape(t("seite.titel", fmt.zahl(n) if n else ""))}</title><meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" href="{STATIK["icon.svg"]}" type="image/svg+xml"><link rel="apple-touch-icon" href="{STATIK["apple-touch-icon.png"]}">
 {MODUS_KOPF}{WAHL_KOPF}<link rel="stylesheet" href="{STATIK["tokens.css"]}"><link rel="stylesheet" href="{STATIK["style.css"]}"></head>
 <body>
@@ -2893,7 +2972,7 @@ def _seite(jetzt, rueckblick, ruhend, lang_param, handlung_offen=frozenset(), he
 {server}
 <section class="zone github">
 <div class="zonenkopf"><h2>GitHub</h2>
-<div class="aktual"><span class="stamp lbl"><span id="laufinfo"></span>{stand_html}</span><button class="btn lauf" id="lauf" type="button" title="{t("lauf.title")}">{KREISPFEIL}<span class="wort">{t("lauf.knopf")}</span></button></div></div>
+<div class="aktual"><span class="stamp lbl"><span id="laufinfo"></span>{stand_html}</span>{knopf}</div></div>
 <div class="lage">{lage}</div>
 <div class="tiles3">
 {kacheln}
@@ -3036,7 +3115,7 @@ if __name__ == "__main__":
     abweichung = startpruefung()
     if abweichung:
         sys.exit("gitpuls: " + abweichung)
-    if TAKT_MIN > 0:
+    if TAKT_MIN > 0 and not DEMO:
         threading.Thread(target=takt, daemon=True).start()
     print(f"gitpuls auf {BIND}:{port}, DB {db.DB}" + (f", Takt {TAKT_MIN:g} Min." if TAKT_MIN > 0 else ""))
     ThreadingHTTPServer((BIND, port), Handler).serve_forever()

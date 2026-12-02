@@ -21,6 +21,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --require-hashes -r requirements.txt
 COPY app/ ./app/
+# Der Demodatensatz für GITPULS_DEMO=1 (v2.9.0, app/demo.py); die übrigen Dateien unter demo/ erzeugen Aufnahmen und bleiben draussen.
+COPY demo/demodaten.py ./demo/demodaten.py
 
 RUN groupadd -g 10001 dienst \
  && useradd -u 10001 -g 10001 --no-create-home --shell /usr/sbin/nologin dienst \

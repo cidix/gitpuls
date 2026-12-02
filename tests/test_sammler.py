@@ -194,3 +194,38 @@ for _ in range(2):
         assert c2.execute("PRAGMA user_version").fetchone()[0] == 1
 db.DB = _db_alt
 print("ok: Spaltenliste auf fünf Spalten, kaputte Laufzeile reisst nichts mit; Karenz über den Sammlerpfad: ohne Push sichtbar, nicht gelistet nach 24 h weg, abgebrochener Lauf verschiebt die Grenze nicht; Paginierung: zwei Seiten gestempelt, Abbruch nach Seite 1 ohne Stempel und ohne laeufe-Zeile; zweiter Schreiber wartet an der Sperre")
+
+# v2.9.0, neueste Fassung (fremde Daten): der Sammler liest bei jedem Lauf die Tag-Liste von cidix/gitpuls über denselben Client. Es zählen nur
+# Namen der Form v<Zahl>.<Zahl>.<Zahl>, verglichen als Zahlen (2.10.0 über 2.9.0); ein Name in anderer Form fällt allein weg.
+import json  # noqa: E402
+from app import github  # noqa: E402
+assert sammler.hoechste_fassung(["v2.9.0", "v2.10.0", "v1.0", "latest", "v2.11.0-rc1", "2.12.0", None, 7, "v3.0.0x", " v4.0.0"]) == (2, 10, 0)
+assert sammler.hoechste_fassung(["nightly", "v1"]) is None and sammler.hoechste_fassung([]) is None
+assert sammler.FASSUNG.parent == sammler.TOKEN.parent and not sammler.FASSUNG.exists(), "der Messwert liegt neben token.json"
+t1 = datetime.now(timezone.utc)
+z1 = lambda m: (t1 + timedelta(days=10, minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")   # nach allen Läufen weiter oben
+gesehen_pfade = []
+alt_seiten = github.alle_seiten
+github.alle_seiten = lambda pfad, params=None, leer_bei_409=False: gesehen_pfade.append((pfad, params)) or iter([{"name": "v2.9.0"}, {"name": "v2.10.0"}, {"name": "demo"}, {"kein": "name"}])
+sammler.fassung_messen()
+github.alle_seiten = alt_seiten
+assert gesehen_pfade == [("repos/cidix/gitpuls/tags", {"per_page": 100})], gesehen_pfade
+mess = json.loads(sammler.FASSUNG.read_text())
+assert mess["neueste"] == "2.10.0" and datetime.fromisoformat(mess["gemessen"].replace("Z", "+00:00")).tzinfo, mess
+# Ein ganzer Lauf schreibt den Messwert, ein Lauf mit Fehlerantwort (403, 502, Ratenlimit als globaler Fehler), unlesbarer Antwort oder einer
+# Liste ohne gültigen Tag lässt ihn stehen: Exit 0, kein Teilerfolg, kein Fehler im Laufstatus.
+assert lauf(z1(1), ["x/y"], tags=[{"name": "v9.9.9"}, {"name": "nightly"}]) and json.loads(sammler.FASSUNG.read_text())["neueste"] == "9.9.9"
+vorher = sammler.FASSUNG.read_text()
+limit = github.GitHubFehler("nachgebaut: Ratenlimit auf repos/cidix/gitpuls/tags")
+limit.status, limit.global_ = 403, True
+for nr, kaputt in enumerate((github.GitHubFehler("nachgebaut: 502"), limit, github.ungueltig("repos/cidix/gitpuls/tags", "eine Liste von Objekten", None),
+                             ValueError("kein JSON"), [{"name": "latest"}, {"name": "v1.2"}], []), start=2):
+    assert lauf(z1(nr), ["x/y"], tags=kaputt), ("der Lauf endet trotzdem mit Exit 0", kaputt)
+    assert sammler.FASSUNG.read_text() == vorher, ("der letzte Messwert bleibt stehen", kaputt)
+    l_ = json.loads(sammler.LAUF.read_text())
+    assert l_["exit"] == 0 and not l_["fehler"] and not l_["teilweise"], (kaputt, l_)
+with db.verbinden() as c3:
+    r3 = c3.execute("SELECT gestartet_utc, teilweise FROM laeufe ORDER BY 1").fetchall()
+    assert [tuple(x) for x in r3 if x[0] >= z1(1)] == [(z1(n), 0) for n in range(1, 8)], [tuple(x) for x in r3]
+assert 'class="n befunde"><b>0</b>' in web.seite(), "kein Eintrag im Handlungsbedarf"
+print("ok: neueste Fassung aus der Tag-Liste, fremde Namen fallen weg, Fehler und unlesbare Antwort lassen Messwert und Lauf unberührt")

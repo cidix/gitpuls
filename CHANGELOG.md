@@ -6,6 +6,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-02
+
+### Added
+
+- The page reloads itself every five minutes, also in a background tab, and keeps expanded project and service rows and the scroll position across every reload.
+- The tab title shows the number of open findings as "(N) gitpuls".
+- With `GITPULS_DEMO=1` the image shows a built-in demo data set with invented names, without a token, a volume or any other setting.
+- The footer names a newer release as soon as one is published, with a link to the changelog.
+
 ## [2.8.0] - 2026-12-02
 
 ### Changed
@@ -269,7 +278,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/cidix/gitpuls/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/cidix/gitpuls/compare/v2.7.7...v2.8.0
 [2.7.7]: https://github.com/cidix/gitpuls/compare/v2.7.6...v2.7.7
 [2.7.6]: https://github.com/cidix/gitpuls/compare/v2.7.5...v2.7.6

@@ -9,9 +9,10 @@ import zlib
 from app import db, github, sammler
 
 
-def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_seite=None, stempel_vorzeitig=False, ids=None, weiterleitung=None):
+def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_seite=None, stempel_vorzeitig=False, ids=None, weiterleitung=None, tags=None):
     """ids: Name -> GitHub-ID; ohne Angabe eine aus dem Namen abgeleitete Zahl, eine Umbenennung braucht die ID ausdrücklich.
-    weiterleitung: alter Name -> (neuer Name, id), wie GitHub einen umbenannten Namen per 301 beantwortet."""
+    weiterleitung: alter Name -> (neuer Name, id), wie GitHub einen umbenannten Namen per 301 beantwortet.
+    tags: die Tag-Liste von cidix/gitpuls (v2.9.0) als Liste von Objekten oder eine Ausnahme, die der Abruf wirft; ohne Angabe leer."""
     pushed, ids, weiterleitung = pushed or {}, ids or {}, weiterleitung or {}
     groesse = -(-len(gelistet) // seiten) or 1
 
@@ -30,6 +31,10 @@ def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_sei
     def alle_seiten(pfad, params=None, leer_bei_409=False):
         if pfad == "user/repos":
             return user_repos()
+        if pfad == f"repos/{sammler.FASSUNG_REPO}/tags" and tags is not None:
+            if isinstance(tags, BaseException):
+                raise tags
+            return iter(tags)
         if fehler_bei and pfad == f"repos/{fehler_bei}/branches":
             return iter([{"name": "wip", "commit": {"sha": "abc"}}])
         return iter([])

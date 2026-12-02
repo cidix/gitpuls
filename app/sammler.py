@@ -17,6 +17,11 @@ from app import db, github
 
 LAUF = db.DB.parent / "lauf.json"   # liest app/web.py für den Knopf "Aktualisieren" und GET /lauf/status
 TOKEN = db.DB.parent / "token.json"   # Ablaufdatum des Tokens, liest app/web.py für die Warnung im Handlungsbedarf
+# Die höchste veröffentlichte Fassung (v2.9.0), liest app/web.py für den Hinweis in der Fusszeile. Eine Tag-Liste ist fremde Daten: es zählen
+# nur Namen der Form v<Zahl>.<Zahl>.<Zahl>, jeder andere fällt allein weg.
+FASSUNG = db.DB.parent / "fassung.json"
+FASSUNG_REPO = "cidix/gitpuls"
+FASSUNG_FORM = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 _lauf = {}
 
 
@@ -190,6 +195,24 @@ def token_messen():
         print(f"Ablauf des Tokens nicht gemessen, {type(e).__name__}: {e}")
 
 
+def hoechste_fassung(namen):
+    """Die höchste Fassung unter den Tag-Namen als (Zahl, Zahl, Zahl), None ohne einen Namen der Form v<Zahl>.<Zahl>.<Zahl>."""
+    return max((tuple(map(int, m.groups())) for n in namen if isinstance(n, str) and (m := FASSUNG_FORM.fullmatch(n))), default=None)
+
+
+def fassung_messen():
+    """Die Tag-Liste von cidix/gitpuls über denselben Client wie alle Abrufe, bei jedem Lauf; geschrieben nach fassung.json neben der
+    Datenbank, {"neueste": "2.9.0", "gemessen"}, wie token.json. Ein Fehler, eine unlesbare Antwort oder eine Liste ohne gültigen Tag lässt
+    den letzten Messwert stehen und ändert weder Exit noch Zustand des Laufs; ein globaler Fehler zeigt sich an der nächsten Abfrage."""
+    try:
+        hoechste = hoechste_fassung(x.get("name") for x in github.alle_seiten(f"repos/{FASSUNG_REPO}/tags", {"per_page": 100}))
+        if hoechste is None:
+            raise ValueError("kein Tag der Form v<Zahl>.<Zahl>.<Zahl>")
+        FASSUNG.write_text(json.dumps({"neueste": ".".join(map(str, hoechste)), "gemessen": jetzt()}))
+    except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
+        print(f"Neueste Fassung nicht gemessen, {type(e).__name__}: {e}")
+
+
 def utc_text(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -337,6 +360,7 @@ def werk(c, alles, ende=None):
     start = jetzt()
     merken(start=start, phase="holt Repos", fertig=None, exit=None, fehler=None, neu=None)
     token_messen()
+    fassung_messen()
     gelesen = list(github.alle_seiten("user/repos", {"affiliation": "owner", "per_page": 100}))
     # Typprüfung der Repo-Liste (Codex-Audit 11.10.2026): ein Eintrag ohne Name, ID oder Default-Branch ist eine gescheiterte Abfrage des Laufs,
     # nie ein Repo weniger; ohne das hätte die Karenz ein solches Repo still ausgeblendet.
