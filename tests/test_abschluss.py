@@ -271,8 +271,11 @@ def c11():
         if f.endswith((".png", ".ico")) or f == "tests/test_abschluss.py":
             continue
         for nr, zeile in enumerate((WURZEL / f).read_text(errors="replace").splitlines(), 1):
-            # Die Identität des Repos ist gewollt öffentlich: der Repo- und Image-Name und der Rechteinhaber der Lizenz.
+            # Die Identität des Repos ist gewollt öffentlich: der Repo- und Image-Name, der Rechteinhaber der Lizenz und seit 6011f85 die
+            # Urheberzeile am Ende des README (genau diese Zeile, sonst nirgends).
             z = zeile.lower().replace("cidix/gitpuls", "").replace("copyright (c) 2026 outperform gmbh", "")
+            if f == "README.md":
+                z = z.replace("built by [cédric freivogel](https://cedricfreivogel.com).", "")
             for m in muster:
                 if m in z and not (f in ERLAUBT and (ERLAUBT[f] is None or (m == "/opt/" and ERLAUBT[f].lower() in z))):
                     funde.append(f"{f}:{nr}: {m}")
