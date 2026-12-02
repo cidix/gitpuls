@@ -9,6 +9,7 @@ from pathlib import Path
 
 os.environ["GITPULS_DB"] = os.path.join(tempfile.mkdtemp(), "atomar.db")
 os.environ.setdefault("GITPULS_ADRESSEN", "dev@fernwerk-studio.example")
+os.environ["TZ"] = "Europe/Zurich"   # die Zone setzt der Test selbst (Audit S28): grün unter jeder TZ der Shell
 from app import db, github, sammler, web  # noqa: E402
 
 ORDNER = db.DB.parent
