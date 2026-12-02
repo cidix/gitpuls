@@ -1205,7 +1205,21 @@ def vorfenster(von, heute, jetzt, tage):
     """Die Vorperiode zum selben Zeitpunkt für ein Fenster von `von` 00:00 bis jetzt: `tage` früher, ab tag0(von - tage) bis zum Tag
     `heute - tage` im selben Abstand ab dessen Tagesbeginn. Eine Fensterlogik für Woche, 7 und 30 Tage und Projektzeilen (Codex-Audit
     11.10.2026, Befund 10: 7 und 30 Tage verglichen vorher mit ganzen Vortagen, die laufende Periode endete aber jetzt)."""
-    return tag0(von - timedelta(days=tage)), tag0(heute - timedelta(days=tage)) + (jetzt.astimezone(timezone.utc) - tag0(heute))
+    return tag0(von - timedelta(days=tage)), selber_zeitpunkt(heute - timedelta(days=tage), heute, jetzt)
+
+
+def selber_zeitpunkt(tag, heute, jetzt):
+    """Der Zeitpunkt am `tag` im selben Abstand ab dessen Tagesbeginn wie jetzt ab tag0(heute), höchstens das Ende des Tags (02.12.2026):
+    an einem 25-Stunden-Tag ist der Abstand länger als der Vergleichstag, das Vergleichsfenster reichte ins laufende Fenster, und ein
+    Commit von dort zählte mit Zeilen und Repo, aber nicht mit seiner Zahl."""
+    return min(tag0(tag) + (jetzt.astimezone(timezone.utc) - tag0(heute)), tag0(tag + timedelta(days=1)))
+
+
+def vormonat_fenster(heute, jetzt):
+    """Der Vormonat zum selben Zeitpunkt: vom 1. bis zum selben Tag im selben Abstand ab dessen Tagesbeginn; ist der Vormonat kürzer,
+    gilt sein letzter Tag."""
+    pm_ende = heute.replace(day=1) - timedelta(days=1)
+    return tag0(pm_ende.replace(day=1)), selber_zeitpunkt(pm_ende.replace(day=min(heute.day, pm_ende.day)), heute, jetzt)
 
 
 def obergrenze(ende):
@@ -1439,7 +1453,7 @@ def kachelvarianten(c, heute, jetzt):
     pm0 = pm_ende.replace(day=1)
     tag_v = pm0 + timedelta(days=min(heute.day, pm_ende.day) - 1)
     tage_m, ber_m = zeitfensterwerte(c, tag0(m0), jetzt_u, heute.day)
-    vor_m = sum(zeitfensterwerte(c, tag0(pm0), tag0(tag_v) + (jetzt_u - tag0(heute)), tag_v.day)[0])
+    vor_m = sum(zeitfensterwerte(c, *vormonat_fenster(heute, jetzt), tag_v.day)[0])
     tage_pm, _ = fensterwerte(c, pm0, pm_ende, jetzt)
     lage_x = lambda i, m: .5 if m == 1 else i / (m - 1)
     # ponytail: ein Vormonat mit mehr Tagen als der laufende wird auf dessen Länge gekürzt, sein letzter Tag fehlt dann in der Linie.

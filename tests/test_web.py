@@ -3327,3 +3327,65 @@ for commit9 in ("401f3a0", "unbekannt", "2.8", "main"):
     assert fuss9(commit9, {"neueste": "9.9.9"}).endswith(f"<span>Version {commit9}</span>"), ("keine Fassung in dieser Form", commit9)
 assert "Version" not in fuss9("", {"neueste": "9.9.9"}) and "9.9.9" not in fuss9("", {"neueste": "9.9.9"}), "ohne Version kein Hinweis"
 print("ok: Fusszeile nennt eine neuere Fassung mit Link auf das Changelog, fremde und unlesbare Messwerte ergeben keinen Hinweis")
+
+# 02.12.2026, Befund 2: Vergleichsfenster an Wechseltagen. Der Abstand «jetzt minus Tagesbeginn» ist an einem 25-Stunden-Tag länger als
+# der Vergleichstag: am 25.10.2026 um 23:30 endete das Vergleichsfenster am 19.10. um 00:30, mitten im laufenden Fenster. Ein Commit vom
+# 19.10. um 00:15 fiel aus der Commitzahl des Vergleichs (sein Tag liegt ausserhalb der sieben Plätze), seine 17 Zeilen und sein Repo
+# zählten aber mit. Dasselbe im Frühling eine Woche nach dem Wechsel (05.04.2026 gegen den 23-Stunden-Tag 29.03.). Geprüft je Stelle,
+# die ein Vergleichsfenster rechnet: 7 Tage, 30 Tage, Woche, Monat, Projektzeilen, Rang der Woche im Rückblick.
+def wechseltag(jz, grenzfall, davor):
+    """Eigene Datenbank mit zwei Commits: `grenzfall` (17 Zeilen) kurz nach Beginn des laufenden Fensters, `davor` (5 Zeilen) im Vergleich."""
+    alt, db.DB = db.DB, Path(tempfile.mkdtemp()) / "wechsel.db"
+    try:
+        k = db.verbinden(schreibend=True)
+        for sha, wann, plus in (("grenz", grenzfall, 17), ("davor", davor, 5)):
+            k.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff, eltern, dateien_geladen) VALUES (?, ?, ?, 'dev@fernwerk-studio.example', 'x', 1, 1)",
+                      (sha, f"fernwerk-studio/{sha}", web.iso_utc(wann.astimezone(timezone.utc))))
+            k.execute("INSERT INTO commit_dateien (sha, pfad, plus, minus) VALUES (?, 'src/a.py', ?, 0)", (sha, plus))
+        k.commit(); k.close()
+        heute_ = jz.date()
+        montag_, start7_, start30_ = heute_ - timedelta(days=heute_.weekday()), heute_ - timedelta(days=6), heute_ - timedelta(days=29)
+        with db.verbinden() as c2:
+            aus = {}
+            for name, von, tage_, plaetze in (("7 Tage", start7_, 7, 7), ("Woche", montag_, 7, heute_.weekday() + 1), ("30 Tage", start30_, 30, 30)):
+                start, ende = web.vorfenster(von, heute_, jz, tage_)
+                assert ende <= web.tag0(von), (name, jz, "das Vergleichsfenster reicht ins laufende Fenster", ende, web.tag0(von))
+                werte, repos, (plus, *_) = web.zeitfensterwerte(c2, start, ende, plaetze, zeilen=True)
+                roh = web.vorwoche_je_repo(c2, start, ende)
+                assert sum(werte) == sum(v[0] for v in roh.values()) and repos == len(roh), (name, jz, "Commits und Repos aus derselben Menge", werte, repos, roh)
+                assert plus == sum(v[1] for v in roh.values()) == sum({"grenz": 17, "davor": 5}[r.split("/")[1]] for r in roh), (name, jz, plus, roh)
+                aus[name] = (sum(werte), repos, plus)
+            assert web.vorwoche_fenster(heute_, jz) == web.vorfenster(montag_, heute_, jz, 7)
+            aus["Projektzeilen"] = web.vorwoche_je_repo(c2, *web.vorwoche_fenster(heute_, jz))
+            aus["Kachel 7 Tage"] = web.kacheldaten(c2, heute_, jz)[1]
+            aus["Rang"] = web.wochenrang(c2, heute_, jz)
+            aus["Monat"] = web.vormonat_fenster(heute_, jz)
+            return aus
+    finally:
+        db.DB = alt
+
+# Herbst, am Wechseltag selbst (Sonntag, 25 Stunden): der Commit vom Montag 19.10. um 00:15 gehört zur laufenden Woche und zu den letzten 7 Tagen
+for jz9, grenz9, davor9 in ((zh(2026, 10, 25, 23, 30), zh(2026, 10, 19, 0, 15), zh(2026, 10, 13, 10, 0)),
+                                             # Frühling, am Wechseltag selbst (23 Stunden): das Vergleichsfenster endet am Sonntag davor um 22:30
+                                             (zh(2026, 3, 29, 23, 30), zh(2026, 3, 23, 0, 15), zh(2026, 3, 17, 10, 0)),
+                                             # Frühling, eine Woche danach: der Vergleichstag ist der 23-Stunden-Tag, der Abstand 23:30 reicht über ihn hinaus
+                                             (zh(2026, 4, 5, 23, 30), zh(2026, 3, 30, 0, 15), zh(2026, 3, 24, 10, 0)),
+                                             # Herbst, eine Woche danach: nichts ragt über, der Vergleichstag ist der längere
+                                             (zh(2026, 11, 1, 23, 30), zh(2026, 10, 26, 0, 15), zh(2026, 10, 20, 10, 0))):
+    w9 = wechseltag(jz9, grenz9, davor9)
+    assert w9["7 Tage"] == w9["Woche"] == (1, 1, 5), (jz9, w9["7 Tage"], w9["Woche"])   # an einem Sonntag sind Woche und 7 Tage dasselbe Fenster
+    assert w9["Projektzeilen"] == {"fernwerk-studio/davor": (1, 5, 0, 0)}, (jz9, w9["Projektzeilen"])
+    k9 = w9["Kachel 7 Tage"]
+    assert (k9["n"], k9["vor"]) == (1, 1) and web.zeilen_text(5, 0) in k9["zeile3_title"] and "22" not in k9["zeile3_title"].split("\n")[0], (jz9, k9["vor"], k9["zeile3_title"])
+    assert w9["Rang"] == (1, 2), (jz9, w9["Rang"])   # zwei Wochen, je ein Commit zum selben Zeitpunkt: kein Commit zählt in zwei Wochen
+    m_start9, m_ende9 = w9["Monat"]
+    assert m_ende9 <= web.tag0(jz9.date().replace(day=1)) and m_start9 < m_ende9, (jz9, "Vormonat reicht in den laufenden Monat", w9["Monat"])
+# 30 Tage und Monat am 25.10.2026 um 23:30: der Commit vom 26.09. um 00:15 liegt im laufenden 30-Tage-Fenster, nicht im Vergleich; der
+# Vormonat endet mit dem 25.09. und zählt den 26.09. nicht
+w9 = wechseltag(zh(2026, 10, 25, 23, 30), zh(2026, 9, 26, 0, 15), zh(2026, 9, 20, 10, 0))
+assert w9["30 Tage"] == (1, 1, 5), w9["30 Tage"]
+assert w9["Monat"] == (web.tag0(date(2026, 9, 1)), web.tag0(date(2026, 9, 26))), w9["Monat"]
+# ohne Wechsel bleibt der Abstand: um 12:00 endet das Vergleichsfenster um 12:00 des Vergleichstags
+assert web.vorfenster(date(2026, 9, 10), date(2026, 9, 16), zh(2026, 9, 16, 12, 0), 7) == (web.tag0(date(2026, 9, 3)), web.tag0(date(2026, 9, 9)) + timedelta(hours=12))
+assert web.vormonat_fenster(date(2026, 3, 31), zh(2026, 3, 31, 12, 0)) == (web.tag0(date(2026, 2, 1)), web.tag0(date(2026, 2, 28)) + timedelta(hours=12)), "kürzerer Vormonat: sein letzter Tag"
+print("ok: Vergleichsfenster an Wechseltagen enden spätestens mit ihrem letzten Tag, Commits, Repos und Zeilen aus derselben Menge")
