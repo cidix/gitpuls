@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.6] - 2026-12-04
+
+### Changed
+
+- Babel 2.19.0 (was 2.18.0).
+- Numbers for de-CH, de-LI and en-CH stay as before, with the typographic apostrophe (U+2019) as thousands separator, for example 1’234’567. Babel 2.19.0 switched these locales to the straight apostrophe, and numbers from one million on lost all or part of their grouping (1234567 instead of 1’234’567).
+- Dates and times of some locales follow the newer CLDR data in Babel 2.19.0. In en-GB and the other English locales based on international English (en-001, including en-CH), a range within one month is written with a spaced dash: "15 – 21 Sept" instead of "15–21 Sept". de-AT and de-IT write "Jänner" instead of "Januar", en-AU drops the comma after the weekday ("Thu 1 Jan"), en-IN writes "AM" and "PM" in capitals, and en-ZM uses the 24-hour clock. en-EE, en-GE, en-JP, en-LT, en-LV and en-UA are now recognised instead of falling back to the default. de-DE, de-CH and en-US are unchanged.
+
 ## [2.9.5] - 2026-12-03
 
 ### Fixed
@@ -317,7 +325,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.5...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.6...HEAD
+[2.9.6]: https://github.com/cidix/gitpuls/compare/v2.9.5...v2.9.6
 [2.9.5]: https://github.com/cidix/gitpuls/compare/v2.9.4...v2.9.5
 [2.9.4]: https://github.com/cidix/gitpuls/compare/v2.9.3...v2.9.4
 [2.9.3]: https://github.com/cidix/gitpuls/compare/v2.9.2...v2.9.3
