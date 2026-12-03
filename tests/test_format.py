@@ -34,7 +34,7 @@ ERWARTET = {
     "en_US": ["1,234,567", "26.1", "1,234.5", "34%", MINUS + "23%", "+12%", MINUS + "476", f"Sep{NB}25", f"Sep{NB}25,{NB}2026", f"Fri,{NB}Sep{NB}25",
               f"Sep{NB}15{SCHMAL}–{SCHMAL}21", f"Sep{NB}28{SCHMAL}–{SCHMAL}Oct{NB}4", f"5:03{SCHMAL}PM", f"Sep{NB}25,{NB}2026,{NB}5:03{SCHMAL}PM"],
     "en_GB": ["1,234,567", "26.1", "1,234.5", "34%", MINUS + "23%", "+12%", MINUS + "476", f"25{NB}Sept", f"25{NB}Sept{NB}2026", f"Fri{NB}25{NB}Sept",
-              f"15–21{NB}Sept", f"28{NB}Sept{SCHMAL}–{SCHMAL}4{NB}Oct", "17:03", f"25{NB}Sept{NB}2026,{NB}17:03"],
+              f"15{SCHMAL}–{SCHMAL}21{NB}Sept", f"28{NB}Sept{SCHMAL}–{SCHMAL}4{NB}Oct", "17:03", f"25{NB}Sept{NB}2026,{NB}17:03"],
 }
 for tag, soll in ERWARTET.items():
     with fmt.gilt(fmt.locale_von(tag)):

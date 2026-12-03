@@ -35,9 +35,14 @@ SKELETT = {  # je Sprache der Locale: (kurz, mit Jahr, mit Wochentag)
 def locale_von(tag):
     """Locale aus einem Tag wie «de-CH» oder «de_CH»; None, wenn Babel ihn nicht kennt."""
     try:
-        return Locale.parse((tag or "").strip().replace("-", "_")) if (tag or "").strip() else None
+        loc = Locale.parse((tag or "").strip().replace("-", "_")) if (tag or "").strip() else None
     except (ValueError, UnknownLocaleError):
         return None
+    # Babel 2.19.0 führt für de-CH, de-LI und en-CH den geraden Apostroph als Tausendertrenner, und format_decimal liest zwei davon als
+    # Anführung und lässt sie weg («1234567»); festgehalten ist die Schreibweise von Babel 2.18.0 mit U+2019 («1’234’567»).
+    if loc and loc.number_symbols.get("latn", {}).get("group") == "'":
+        loc._data["number_symbols"]["latn"]["group"] = "’"
+    return loc
 
 
 def einstellung(wert=None):
