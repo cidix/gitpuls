@@ -171,9 +171,12 @@ assert not any("commits/am" in g for g in GEHOLT), "der Merge wird nicht nachgel
 s = web.seite(jetzt=jetzt)
 assert "blockfehler" not in s, s[s.find("blockfehler") - 200:][:400]
 LISTE_A = "https://github.com/fernwerk-studio/a/security/dependabot"
-# Seit 02.10.2026 ist jede Befundangabe ein Sprunglink auf ihren Eintrag im Handlungsbedarf, die Warnungen öffnen dort ihren Eintrag.
-assert ('<span class="pbefund"><a href="#hb-ci-fernwerk-studio_2f_a">Actions fehlgeschlagen, Tests, vor 3 Std.</a> · <a href="#hb-warn-fernwerk-studio_2f_a">2 Sicherheitswarnungen, höchste hoch</a></span>') in s, \
-    re.findall(r'<span class="pbefund">.*?</span>', s)
+# Seit 02.10.2026 ist jede Befundangabe ein Sprunglink auf ihren Eintrag im Handlungsbedarf, die Warnungen öffnen dort ihren Eintrag; seit
+# 03.12.2026 steht der Befund in der Zeile als Text (nie ein Link im summary) und die Sprunglinks im Paar «Handlungsbedarf» des Details.
+assert '<span class="pbefund">Actions fehlgeschlagen, Tests, vor 3 Std. · 2 Sicherheitswarnungen, höchste hoch</span>' in s, re.findall(r'<span class="pbefund">.*?</span>', s)
+assert ('<div class="ppaar"><dt>Handlungsbedarf</dt><dd><a href="#hb-ci-fernwerk-studio_2f_a">Actions fehlgeschlagen, Tests, vor 3 Std.</a> · '
+        '<a href="#hb-warn-fernwerk-studio_2f_a">2 Sicherheitswarnungen, höchste hoch</a></dd></div>') in s, re.findall(r'<div class="ppaar"><dt>Handlungsbedarf</dt>.*?</div>', s)
+assert not re.search(r"<summary[^>]*>(?:(?!</summary>).)*<a ", s, re.S), "nie ein Link im summary"
 assert '<li id="hb-ci-fernwerk-studio_2f_a" title=' in s and '<li class="hbauf" id="hb-warn-fernwerk-studio_2f_a"><details class="hbeintrag"' in s
 # Sicherheitswarnungen je Paket (25.09.2026): in der Tabelle wie von der API, im Handlungsbedarf Repo-Link auf die Liste, Zahl und
 # höchste Stufe, dann die Pakete nach Stufe, je Link auf die Warnung mit Stufe und behobener Version im title.
@@ -186,7 +189,7 @@ assert tab_w == [("fernwerk-studio/a", 2, "axios", "npm", "package-lock.json", "
 # desselben Tages ist der Eintrag aufklappbar (standardmässig zu) und zeigt je Warnung wieder alle Einzelheiten wie vor 458fe35.
 hb_w = s[s.index('id="handlung-warn"'):s.index('<section class="card projekte">')]
 assert ('<li class="hbauf" id="hb-warn-fernwerk-studio_2f_a"><details class="hbeintrag" data-zeichen="warn:fernwerk-studio/a"><summary title="a: tmp, axios; hoch, 2 Warnungen, Laufzeit">'
-        '<span class="hbtext"><a class="hbrepo" href="https://github.com/fernwerk-studio/a/security/dependabot" target="_blank" rel="noopener">a</a>'
+        '<span class="hbtext"><span class="hbrepo">a</span>'
         '<span class="hbz" translate="no">tmp, axios</span><span class="hbz hbrest">hoch, 2 Warnungen, Laufzeit</span></span>'
         '<span class="chev" aria-hidden="true"></span></summary><div class="hbdetail">') in hb_w, hb_w
 assert hb_w.count('<details class="hbeintrag"') == 1 and ' open' not in hb_w, "ein Eintrag je Repo, zu ohne ?handlung="
@@ -265,7 +268,7 @@ assert '<summary title="a: tmp, axios; high, 2 alerts, runtime">' in s_en and "d
     and '<span class="hbentw">development</span>' in s_en and ">Alert on GitHub</a> · " in s_en and ">All alerts of the repo on GitHub</a>" in s_en and '<span class="hbz hbrest">high, 2 alerts, runtime</span>' in s_en, "Laufzeit englisch"
 assert '<h3 class="titel">Needs attention</h3>' in s_en and '<a class="hbrepo" href="https://github.com/fernwerk-studio/a/actions" target="_blank" rel="noopener">a</a><span class="hbz">Tests failed <span class="hbrest">3 h ago</span></span>' in s_en
 assert kopf_en.count('<p class="bhinweis">CI: token cannot read Actions</p>') == 1 and "Security alerts: token cannot read Dependabot" in kopf_en, kopf_en
-assert '<span class="pbefund"><a href="#hb-ci-fernwerk-studio_2f_a">Actions failed, Tests, 3 h ago</a> · <a href="#hb-warn-fernwerk-studio_2f_a">2 security alerts, highest high</a></span>' in s_en, re.findall(r'<span class="pbefund">.*?</span>', s_en)
+assert '<span class="pbefund">Actions failed, Tests, 3 h ago · 2 security alerts, highest high</span>' in s_en, re.findall(r'<span class="pbefund">.*?</span>', s_en)
 assert 'title="tmp, high, fixed in 0.2.6">tmp</a>' in s_en and 'title="axios, medium, fixed in 11.1.1">axios</a>' in s_en, "Pakete im Aufklappdetail der Projektzeile"
 assert ' <span class="satz">Three\u00a0items need attention.</span></p>' in s_en
 
@@ -398,7 +401,7 @@ try:
     hbx = web.handlung_block(None, None, datetime.now(timezone.utc))
 finally:
     web.projekte = echt_pj
-assert hbx.index('>z9</a>') < hbx.index('>a1</a>') and '<span class="hbz hbrest">kritisch, 1 Warnung</span>' in hbx, hbx
+assert hbx.index('>z9</span>') < hbx.index('>a1</span>') and '<span class="hbz hbrest">kritisch, 1 Warnung</span>' in hbx, hbx
 # Geltungsbereich je Repo: nur Entwicklung gedämpft ohne Zusatz im Kopf; ein fehlender Geltungsbereich zählt als Laufzeit.
 w_ = lambda scope: {"paket": "p", "stufe": "high", "behoben": "1", "url": "https://github.com/fernwerk-studio/x/security/dependabot/1", "nummer": 1, "summary": "s", "scope": scope,
                     "oekosystem": "npm", "manifest": "m", "geoeffnet": "2026-09-25T02:06:15Z", "bereich": "< 1", "ghsa": "GHSA-x", "cve": None}
@@ -419,7 +422,7 @@ try:
     hbz = web.handlung_block(None, None, datetime.now(timezone.utc))
 finally:
     web.projekte = echt_pj
-assert hbz.index('>lauf</a>') < hbz.index('>krit</a>'), "Laufzeit vor Entwicklung"
+assert hbz.index('>lauf</span>') < hbz.index('>krit</span>'), "Laufzeit vor Entwicklung"
 assert "zur Laufzeit" not in web.befunde_html([], [karte_("entw", ["development"])]) and ", 1 zur Laufzeit</a>" in web.befunde_html([], [karte_("ohne", [None])])
 # Seit 04.10.2026 eine Kopfzeile je Art: «2 Repos mit Sicherheitswarnungen, 1 zur Laufzeit», N zählt die Repos mit einer Warnung
 # ausserhalb der Entwicklung, nur bei N > 0 (art_text, dieselbe Angabe wie der Spaltentitel im Block).
@@ -535,7 +538,7 @@ for sprache_, stand_, art_, kurz_ in (("de", ", Teilerfolg: 1 Repo nicht abrufba
     assert f'<p class="hbart" id="handlung-abruf">{art_}</p><ul class="hbliste"><li id="hb-abruf-fernwerk-studio_2f_zu" title="zu: 403 Resource not accessible by integration, ' in s_t, sprache_
     assert '<span translate="no">403 Resource not accessible by integration</span>' in s_t and f'<li><a href="#handlung-abruf">{art_}</a></li>' in s_t, sprache_
     zeile_zu = s_t[s_t.index('data-repo="fernwerk-studio/zu"'):]
-    assert f'<span class="pbefund"><a href="#hb-abruf-fernwerk-studio_2f_zu">{kurz_}</a></span>' in zeile_zu[:zeile_zu.index("</summary>")], (sprache_, zeile_zu[:600])
+    assert f'<span class="pbefund">{kurz_}</span>' in zeile_zu[:zeile_zu.index("</summary>")], (sprache_, zeile_zu[:600])
     assert s_t.count("blockfehler") == 0
 WELT["fernwerk-studio/zu"]["commits"] = []
 assert lauf()

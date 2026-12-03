@@ -795,6 +795,12 @@ def ci_text(ci):
 STUFEN_RANG = {"critical": 0, "high": 1, "medium": 2, "low": 3}   # Sortierung der Warnungen, höchste zuerst
 
 
+def oeffnen_link(url, name):
+    """Der Link «Öffnen» im Aufklappdetail von Dienst und Projekt (03.12.2026): nie ein Link im summary (axe nested-interactive),
+    Name und Zeile bleiben Text; .oeffnen gibt ihm 24 px Trefferfläche, ohne dass sich etwas verschiebt."""
+    return f'<a class="oeffnen" href="{html.escape(url)}" target="_blank" rel="noopener noreferrer" translate="no">{html.escape(name)} ↗</a>'
+
+
 def gh_link(url, text, title=""):
     """Ein Link auf GitHub in einem neuen Tab, ohne Zugriff der Zielseite auf dieses Fenster (rel=noopener)."""
     titel = f' title="{html.escape(title)}"' if title else ""
@@ -1886,9 +1892,10 @@ def server_dienste_block(s, jetzt):
             elif alter > DEPLOY_ALT_S:
                 dep = f'<span class="glut">{t("dn.veraltet", zeitpunkt(dp["gemessen"]))}: {dep}</span>'
         det.append(f'<div class="dz"><span class="dk">{t("dn.stand_k")}</span><span>{dep}</span></div>')
-        # Der Name öffnet den Dienst in einem neuen Tab (27.11.2026); ein Klick auf einen Link im summary klappt nicht auf.
-        name = (f'<a class="pname" href="{html.escape(d["link"])}" target="_blank" rel="noopener noreferrer" translate="no">{html.escape(d["name"])}</a>'
-                if d.get("link") else f'<span class="pname" translate="no">{html.escape(d["name"])}</span>')
+        # Der Name ist Text, die Adresse steht als erste Zeile «Öffnen» im Detail: nie ein Link im summary (Entscheid Cédric 03.12.2026).
+        name = f'<span class="pname" translate="no">{html.escape(d["name"])}</span>'
+        if d.get("link"):
+            det.insert(0, f'<div class="dz"><span class="dk">{t("oeffnen")}</span><span>{oeffnen_link(d["link"], d["name"])}</span></div>')
         return (f'<details class="dienst"><summary><i class="punkt {punkt}" aria-hidden="true"></i>{name}'
                 f'<span class="palter dport">{link_port(d.get("link"))}</span><span class="palter dzustand">{zustand}</span>'
                 f'<span class="palter dzeit">{lauf_zeit(zeit, heute)}</span>'
@@ -2316,8 +2323,8 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         rest = t("hb.stufe", t("stufe", k["warn"]["stufe"]), k["warn"]["n"]) + (f", {bereich}" if k["warnliste"] else "")
         zeichen = f'warn:{k["repo"]}'
         return (f'<li class="hbauf" id="{hb_id("warn", k["repo"])}"><details class="hbeintrag" data-zeichen="{html.escape(zeichen)}"{" open" if zeichen in offen else ""}>'
-                f'<summary title="{html.escape(f"{k["name"]}: {pakete}; {rest}")}"><span class="hbtext"><a class="hbrepo" href="{html.escape(k["dependabot"])}" target="_blank" rel="noopener">'
-                f'{html.escape(k["name"])}</a>' + (f'<span class="hbz" translate="no">{html.escape(pakete)}</span>' if pakete else "")
+                f'<summary title="{html.escape(f"{k["name"]}: {pakete}; {rest}")}"><span class="hbtext"><span class="hbrepo">'
+                f'{html.escape(k["name"])}</span>' + (f'<span class="hbz" translate="no">{html.escape(pakete)}</span>' if pakete else "")
                 + f'<span class="hbz hbrest">{html.escape(rest)}</span></span>'
                 f'<span class="chev" aria-hidden="true"></span></summary>'
                 f'<div class="hbdetail">{"".join(warnung(w) for w in k["warnliste"])}'
@@ -2622,7 +2629,11 @@ def projekt_stand(k, woche, woche_vor, zeilen=None, zeilen_vor=None):
     # Vorwoche kurz wie in der Projektzeile («45 (Vorwoche 1)»), die volle Beschriftung im title (26.09.2026).
     woche_wert = (f'<span title="{html.escape(t("ps.vorwoche"))} {fmt.zahl(woche_vor)}">{fmt.zahl(woche)} '
                   f'({html.escape(t("delta.vorwoche", fmt.zahl(woche_vor)))})</span>')
-    felder = [(t("ps.woche"), woche_wert, ""), (t("ps.zeilen"), zeilen_wert, ""), (t("ps.sprache"), html.escape(k["sprache"]), "")]
+    # Zuerst der Link auf das Repo und die Sprunglinks des Befunds, die bis 2.9.2 im summary standen (03.12.2026).
+    felder = [(t("oeffnen"), oeffnen_link(f'https://github.com/{k["repo"]}', k["name"]), "")]
+    if k.get("kurz"):
+        felder.append((t("hb.titel"), " · ".join(k["kurz"]), ""))
+    felder += [(t("ps.woche"), woche_wert, ""), (t("ps.zeilen"), zeilen_wert, ""), (t("ps.sprache"), html.escape(k["sprache"]), "")]
     # Jeder Befund ein eigenes Paar (02.10.2026), mit denselben Einzelheiten wie sein Eintrag im Handlungsbedarf.
     if k["server"]:
         felder.append((t("ps.server"), server_wert(k), ""))
@@ -2679,13 +2690,14 @@ def projekt_zeile(k, reihe, woche_vor, schluessel, heute, jetzt, zeilen=None, ze
     alter = alter_text(k["letzter_utc"], k["tage_her"], jetzt)
     if not aktiv and k["tage_her"] is not None:
         alter += t("alter.ruht") if k["tage_her"] <= SCHWELLEN["ruht"] else t("alter.still")
-    befund = f'<span class="pbefund">{" · ".join(k["kurz"])}</span>' if k["kurz"] else ""
+    # Nie ein Link im summary (03.12.2026): der Befund steht hier als Text, seine Sprunglinks im Detail (projekt_stand).
+    befund = f'<span class="pbefund">{re.sub(r"</?a[^>]*>", "", " · ".join(k["kurz"]))}</span>' if k["kurz"] else ""
     # Betreff des letzten Commits, dieselbe Quelle wie das Detail (k["letzte"]). Ohne Commit im Fenster der Kurve
     # bleibt die Zelle leer: ein Betreff von vor Monaten läse sich wie laufende Arbeit.
     betreff = (k["letzte"][0]["betreff"] or "") if k["letzte"] and any(reihe) else ""
     repo, name = html.escape(k["repo"]), k["name"]
     return (f'<details class="prow{"" if aktiv else " gedaempft"}" data-repo="{repo}" id="{anker(k['repo'])}"><summary>'
-            f'<a class="pname" href="https://github.com/{repo}" title="{html.escape(name)}">{html.escape(name)}</a>'
+            f'<span class="pname" title="{html.escape(name)}">{html.escape(name)}</span>'
             f'<span class="pwert" title="{html.escape(t("woche_ab", wochenmontag(schluessel[-1])))}, {html.escape(d_vor)}"><span class="pzahl">{fmt.zahl(reihe[-1])}</span>{d_html}</span>'
             + block(f"Mikrokurve {name}", mikrokurve, tage[-MIKRO_TAGE:])
             + f'<span class="palter">{alter}</span><span class="pbetreff" title="{html.escape(betreff)}" translate="no">{html.escape(betreff)}</span>'

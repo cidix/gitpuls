@@ -6,6 +6,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.3] - 2026-12-03
+
+### Changed
+
+- No row summary holds a link any more. The name of a service and of a project is plain text in its row; the address opens from the first line of the expanded row, "Open" with the name and an arrow. The findings of a project row stay in the row as text, their links to the entries under "Needs attention" move into the expanded row. The repository name of a security alert entry is plain text, the same link stays at the end of the expanded entry.
+- The links in the expanded rows have a hit area of at least 24 px without moving any text.
+
 ## [2.9.2] - 2026-12-03
 
 ### Fixed
@@ -298,7 +305,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.2...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.3...HEAD
+[2.9.3]: https://github.com/cidix/gitpuls/compare/v2.9.2...v2.9.3
 [2.9.2]: https://github.com/cidix/gitpuls/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/cidix/gitpuls/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/cidix/gitpuls/compare/v2.8.0...v2.9.0

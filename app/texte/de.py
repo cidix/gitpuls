@@ -118,6 +118,7 @@ T = {
     "bf.keiner": "Kein Handlungsbedarf",
     "lage.punkte": lambda n: f"{wort(n).capitalize()} {'Punkt' if n == 1 else 'Punkte'} mit Handlungsbedarf.",
     "hb.titel": "Handlungsbedarf",
+    "oeffnen": "Öffnen",
     "bf.dependabot": lambda n: "Repo mit Dependabot-Updates" if n == 1 else "Repos mit Dependabot-Updates",
     "kurz.dependabot": lambda n: f"{n} Dependabot-Update{'' if n == 1 else 's'}",
     "lage.dependabot": lambda n: "Ein Repo hat offene Dependabot-Updates." if n == 1 else f"{wort(n).capitalize()} Repos haben offene Dependabot-Updates.",

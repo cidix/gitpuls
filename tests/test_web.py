@@ -404,7 +404,7 @@ c = db.verbinden(schreibend=True); c.execute("INSERT INTO zweige (repo, name, ah
 s = seite()
 pruefe_kopf(s, 2)
 assert nb("Zwei Zweige warten auf main.") in s and '<b>2</b><div class="bunter"><ul class="barten"><li><a href="#handlung-zweige">2 Zweige warten auf main</a></li></ul>' in s, "Plural bei zwei Zweigen"
-assert len(lang_zweig) > 150 and s.count(lang_zweig) == 4, "voller Name im Befundtext, im title, im Kurztext der Zeile und im Paar «Zweige» des Aufklappdetails, nie serverseitig gekürzt"
+assert len(lang_zweig) > 150 and s.count(lang_zweig) == 5, "voller Name im Befundtext, im title, im Kurztext der Zeile, als Sprunglink im Paar «Handlungsbedarf» und im Paar «Zweige» des Aufklappdetails, nie serverseitig gekürzt"
 # Der Singular «seit 1 Tag» ist für Zweige seit der Frist nicht mehr erreichbar (jünger als 3 Tage ist kein Befund); geprüft wird das Alter.
 assert '<span class="hbrest">seit 4 Tagen</span>' in s, "Alter des langen Zweigs"
 c = db.verbinden(schreibend=True); c.execute("DELETE FROM zweige"); c.commit(); c.close()
@@ -497,7 +497,7 @@ assert f'<span class="palter">vor {tage_roh(letzte["fernwerk-studio/still"])} Ta
 assert f'<span class="palter">vor {tage_roh(letzte["fernwerk-studio/archiv"])} Tagen, still</span>' in summary_von(s, "fernwerk-studio/archiv")
 for r in aktiv_roh:
     assert ", ruht<" not in summary_von(s, r) and ", still<" not in summary_von(s, r) and "aktiv" not in summary_von(s, r), r
-assert '<span class="pbefund"><a href="#hb-zweige-fernwerk-studio_2f_still~test_2f_x">Zweig test/x +1</a></span>' in summary_von(s, "fernwerk-studio/still") and s.count('class="pbefund"') == 1, "Befund nur in seiner Zeile"
+assert '<span class="pbefund">Zweig test/x +1</span>' in summary_von(s, "fernwerk-studio/still") and s.count('class="pbefund"') == 1, "Befund nur in seiner Zeile"
 montag_roh = heute_roh - timedelta(days=heute_roh.weekday())
 mit_roh = sum(1 for r in gelistet if any(montag_roh <= datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(web.TZ).date() <= heute_roh
                                          for (t,) in db.verbinden().execute("SELECT zeitstempel_utc FROM commits WHERE repo = ?", (r,))))
@@ -727,11 +727,11 @@ ohne_timer["erhoben_utc"] = web.iso_utc(jetzt)
 ohne_timer["dienste"][1]["container"][0]["status"] = "running"
 ohne_timer["dienste"][1]["timer"] = [{"unit": "beobachter-lauf", "status": "fehlt"}]
 h = web.server_html(ohne_timer, jetzt)
-zeile = h[h.index(">Preisbeobachter</a>"):]
+zeile = h[h.index(">Preisbeobachter</span>"):]
 zeile = zeile[:zeile.index("</details>")]
 assert '<span class="palter dzustand"><span class="glut">Fehler</span></span>' in zeile[:zeile.index("</summary>")], zeile[:300]
 assert '<span class="dk">Lauf</span><span class="glut">Timer beobachter-lauf nicht gefunden, tools/dienste.json prüfen</span>' in zeile, "Detail nennt den Timer"
-assert 'punkt glut' in h[h.rindex("<details", 0, h.index(">Preisbeobachter</a>")):h.index(">Preisbeobachter</a>")], "Zustandspunkt in Warnfarbe"
+assert 'punkt glut' in h[h.rindex("<details", 0, h.index(">Preisbeobachter</span>")):h.index(">Preisbeobachter</span>")], "Zustandspunkt in Warnfarbe"
 assert "Block konnte nicht gezeichnet werden" not in h
 # Dienst ohne Timer (namensprobe, 25.09.2026): läuft der Container, grüner Punkt und «ohne Timer», kein «kein Lauf»; steht er, Warnfarbe.
 kein_timer = json.loads(json.dumps(beispiel))
@@ -739,13 +739,13 @@ kein_timer["erhoben_utc"] = web.iso_utc(jetzt)
 kein_timer["dienste"].append({"name": "namensprobe", "zweck": "Namens-Prüfung", "link": "https://host-01.example.ts.net:8447/", "repo": "fernwerk-studio/namensprobe",
                               "container": [dict(kein_timer["dienste"][2]["container"][0], name="namensprobe-namensprobe-1", status="running")], "timer": [], "deploy": None})
 h = web.server_html(kein_timer, jetzt)
-kopf_n = h[h.rindex("<details", 0, h.index(">namensprobe</a>")):]
+kopf_n = h[h.rindex("<details", 0, h.index(">namensprobe</span>")):]
 kopf_n = kopf_n[:kopf_n.index("</summary>")]
 assert "punkt mint" in kopf_n and "läuft seit" not in kopf_n and "ohne Timer" in kopf_n and "kein Lauf" not in kopf_n, kopf_n
-assert 'href="https://host-01.example.ts.net:8447/"' in kopf_n and h.count('class="dienst"') == 5, kopf_n
+assert 'href=' not in kopf_n and 'href="https://host-01.example.ts.net:8447/"' in h and h.count('class="dienst"') == 5, kopf_n   # Link im Detail (03.12.2026)
 kein_timer["dienste"][-1]["container"][0]["status"] = "exited"
 h = web.server_html(kein_timer, jetzt)
-assert "punkt glut" in h[h.rindex("<details", 0, h.index(">namensprobe</a>")):h.index(">namensprobe</a>")], "gestoppt: Warnfarbe"
+assert "punkt glut" in h[h.rindex("<details", 0, h.index(">namensprobe</span>")):h.index(">namensprobe</span>")], "gestoppt: Warnfarbe"
 web.SERVER.write_text(json.dumps(kaputt))
 assert "unbekannt" in seite() and "Trainingslog: Container wochenlog-wochenlog-1 fehlt" in web.server_lage(kaputt)[0]
 web.SERVER.write_text(json.dumps(beispiel))
@@ -2224,7 +2224,9 @@ for r in gelistet_roh():
     assert f'title="Woche ab {montag_s:%d.%m.}, Vorwoche zum selben Zeitpunkt' in kopf_r, (r, kopf_r)
     # Seit 26.09.2026 ein Raster statt Chips, ohne die Datumsspanne der laufenden Woche und ohne «letzter Commit» (beides stand doppelt).
     det_r = zeile_von(s, r)[zeile_von(s, r).index("</summary>"):]
-    assert '<dl class="pmeta"><div class="ppaar"><dt>Woche</dt><dd>' in det_r and f"{montag_s:%d.%m.} bis" not in det_r and "letzter Commit" not in det_r \
+    # erstes Paar «Öffnen» mit dem Link auf das Repo (03.12.2026), danach «Handlungsbedarf», wenn die Zeile einen Befund hat, dann «Woche»
+    assert (f'<dl class="pmeta"><div class="ppaar"><dt>Öffnen</dt><dd><a class="oeffnen" href="https://github.com/{r}" target="_blank" rel="noopener noreferrer" '
+            f'translate="no">{r.split("/")[-1]} ↗</a></dd></div>') in det_r and '<div class="ppaar"><dt>Woche</dt><dd>' in det_r and f"{montag_s:%d.%m.} bis" not in det_r and "letzter Commit" not in det_r \
         and 'class="chip"' not in det_r, (r, "Raster ohne Datumsspanne und ohne letzten Commit")
 assert "bleibt bis 09.09.2026 leer" not in s and "Search-API" not in s and "Erstellt im gewählten Fenster" not in s, "Fusstext der Rangliste entfällt"
 
@@ -2520,7 +2522,7 @@ assert '3 Dependabot-Updates' in zeile_von(sd, "fernwerk-studio/a") and "Zweig d
 fd1, bd1, sd1 = befundspalte([("fernwerk-studio/a", "dependabot/pip/x", 1)])
 assert bd1.startswith('<div class="n befunde"><b>1</b><div class="bunter"><ul class="barten"><li><a href="#handlung-dependabot">1 Repo mit Dependabot-Updates</a></li></ul>') and nb("Ein Repo hat offene Dependabot-Updates.") in sd1, bd1[:300]
 assert '<span translate="no">dependabot/pip/x</span></a> <span class="hbrest">seit 1 Tag</span>' in sd1 \
-    and '<span class="pbefund"><a href="#hb-dependabot-fernwerk-studio_2f_a">1 Dependabot-Update</a></span>' in summary_von(sd1, "fernwerk-studio/a"), ("Singular", summary_von(sd1, "fernwerk-studio/a")[-300:])
+    and '<span class="pbefund">1 Dependabot-Update</span>' in summary_von(sd1, "fernwerk-studio/a"), ("Singular", summary_von(sd1, "fernwerk-studio/a")[-300:])
 # Renovate-Zweige (27.10.2026) gleichwertig: eigene Art nach Dependabot, Link auf die offenen Pull Requests von renovate[bot], je Update
 # Paket und Zielversion aus dem Zweignamen, ohne Muster der Zweigname; im Kopf ein Punkt je Repo, in der Projektzeile «N Renovate-Updates».
 fr, br, sr = befundspalte([("fernwerk-studio/a", "renovate/astro-5.x", 1), ("fernwerk-studio/a", "renovate/lock-file-maintenance", 1),
@@ -2541,7 +2543,7 @@ for z_, (p_, v_) in {"renovate/maplibre-gl-6.x": ("maplibre-gl", "6.x"), "renova
     assert not u_["gruppe"] and (u_["paket"], u_["version"]) == (p_, v_), (z_, u_)
 fr1, br1, sr1 = befundspalte([("fernwerk-studio/a", "renovate/zod-4.x", 1)])
 assert br1.startswith('<div class="n befunde"><b>1</b><div class="bunter"><ul class="barten"><li><a href="#handlung-renovate">1 Repo mit Renovate-Updates</a></li></ul>') and nb("Ein Repo hat offene Renovate-Updates.") in sr1, br1[:300]
-assert '<span class="pbefund"><a href="#hb-renovate-fernwerk-studio_2f_a">1 Renovate-Update</a></span>' in summary_von(sr1, "fernwerk-studio/a"), ("Singular", summary_von(sr1, "fernwerk-studio/a")[-300:])
+assert '<span class="pbefund">1 Renovate-Update</span>' in summary_von(sr1, "fernwerk-studio/a"), ("Singular", summary_von(sr1, "fernwerk-studio/a")[-300:])
 # Ohne Obergrenze (04.10.2026, vorher 3 je Art und «alle N anzeigen»): alle sieben Einträge stehen ohne Klick da, kein Aufklapper;
 # die alten Zeichen «zweige-alle» und «zweige» in ?handlung= werden übergangen.
 f7, b7, s7 = befundspalte([("fernwerk-studio/a", f"feature/z{i}", 1) for i in range(7)])
@@ -2869,6 +2871,10 @@ assert "26.09.2026" in quelle_web[quelle_web.index("# Platz der Heute-Kachel"):q
 # Commit»), Datum der Commitliste kurz; der Serverstand als eigene Zeile nur bei einem Dienst.
 det_l = zeile_von(sl, "fernwerk-studio/beta")[zeile_von(sl, "fernwerk-studio/beta").index("</summary>"):]
 felder_l = re.findall(r"<dt>([^<]*)</dt><dd>(.*?)</dd>", det_l)
+# seit 03.12.2026 zuerst Öffnen und der Befund als Sprunglink (vorher im summary), dann das Raster wie bisher
+assert felder_l[:2] == [("Öffnen", '<a class="oeffnen" href="https://github.com/fernwerk-studio/beta" target="_blank" rel="noopener noreferrer" translate="no">beta ↗</a>'),
+                        ("Handlungsbedarf", '<a href="#hb-zweige-fernwerk-studio_2f_beta~feature_2f_lang">Zweig feature/lang +2</a>')], felder_l[:2]
+felder_l = felder_l[2:]
 # Seit 02.10.2026 steht jeder Befund als eigenes Paar, hier der wartende Zweig mit Stand und Alter, vor dem Standardzweig.
 assert [f for f, _ in felder_l] == ["Woche", "Zeilen", "Sprache", "Zweige", "Zweig"] and felder_l[2][1] == "HTML" and felder_l[4][1] == '<span translate="no" title="main">main</span>', felder_l
 assert felder_l[3][1] == '<span translate="no">feature/lang</span> 2 Commits vor main <span class="hbrest">seit 4 Tagen</span>', felder_l[3]
@@ -2876,13 +2882,13 @@ assert re.fullmatch(r'<span title="Vorwoche zum selben Zeitpunkt: [^"]*"><span c
 assert 'class="chip' not in det_l and "letzter Commit" not in det_l and " bis " not in det_l[det_l.index("<dl"):det_l.index("</dl>")], det_l[:500]
 assert re.findall(r'<li><span class="datum">([^<]*)</span>', det_l)[:1] == [f"{(jl - timedelta(days=2, hours=1)):%d.%m.}"], det_l
 assert "color: var(--lbl)" in " ".join(regeln[".pmeta dt"]) and "color: var(--txt)" in " ".join(regeln[".pmeta dd"])
-mit_server = web.projekt_stand({"sprache": "Go", "branch": "main", "server": {"tag": "64f2784"}, "letzte": [], "warnliste": []}, 87, 9)
+mit_server = web.projekt_stand({"repo": "fernwerk-studio/x", "name": "x", "sprache": "Go", "branch": "main", "server": {"tag": "64f2784"}, "letzte": [], "warnliste": []}, 87, 9)
 # (26.09.2026) Paare nebeneinander, je ein .ppaar; die Vorwoche kurz wie in der Projektzeile, die volle Beschriftung im title.
 assert '<div class="ppaar"><dt>Server</dt><dd><span translate="no">64f2784</span></dd></div><div class="ppaar zweig"><dt>Zweig</dt>' in mit_server, mit_server
 assert ('<div class="ppaar"><dt>Woche</dt><dd><span title="Vorwoche zum selben Zeitpunkt 9">87 (Vorwoche 9)</span></dd></div>') in mit_server, mit_server
-assert mit_server.count('<div class="ppaar') == 5 and mit_server.rindex('class="ppaar zweig"') > mit_server.rindex('<dt>Server</dt>') and "zum selben Zeitpunkt" not in re.sub(r'title="[^"]*"', "", mit_server), mit_server
-ohne_server = web.projekt_stand({"sprache": "Go", "branch": "main", "server": None, "letzte": [], "warnliste": []}, 87, 9)
-assert ohne_server.count('<div class="ppaar') == 4 and "Server" not in ohne_server, "Server nur bei Diensten"
+assert mit_server.count('<div class="ppaar') == 6 and mit_server.rindex('class="ppaar zweig"') > mit_server.rindex('<dt>Server</dt>') and "zum selben Zeitpunkt" not in re.sub(r'title="[^"]*"', "", mit_server), mit_server
+ohne_server = web.projekt_stand({"repo": "fernwerk-studio/x", "name": "x", "sprache": "Go", "branch": "main", "server": None, "letzte": [], "warnliste": []}, 87, 9)
+assert ohne_server.count('<div class="ppaar') == 5 and "Server" not in ohne_server, "Server nur bei Diensten"
 # Seit 2.7.2 ein Block mit text-wrap: balance, die Paare unteilbare Inline-Boxen (Paar bricht nur als Ganzes).
 assert "text-wrap: balance" in regeln[".pmeta"][0] and "flex" not in regeln[".pmeta"][0] and "white-space: nowrap" in " ".join(regeln[".ppaar"]) \
     and "display: inline-flex" in " ".join(regeln[".ppaar"]) and "grid" not in " ".join(regeln[".pmeta"])
@@ -2907,7 +2913,7 @@ assert hb_l.count('<p class="hbart"') == 1 and hb_l.count('<ul class="hbliste">'
 assert ' title="Zweig feature/lang in beta: 2 Commits vor main, seit 4 Tagen">' in hb_l, hb_l
 # Die Befundangabe der Projektzeile zielt auf den Eintrag selbst, die Kopfzeile seit 04.10.2026 auf die Titelzeile der Art.
 assert sl.count('<a href="#hb-zweige-fernwerk-studio_2f_beta~feature_2f_lang">') == 1 and '<a href="#handlung-zweige">1 Zweig wartet auf main</a>' in sl and '<li id="hb-zweige-fernwerk-studio_2f_beta~feature_2f_lang" title=' in hb_l, "der Sprunglink trifft seinen Eintrag"
-assert '<span class="pbefund"><a href="#hb-zweige-fernwerk-studio_2f_beta~feature_2f_lang">Zweig feature/lang +2</a></span>' in summary_von(sl, "fernwerk-studio/beta"), summary_von(sl, "fernwerk-studio/beta")[-300:]
+assert '<span class="pbefund">Zweig feature/lang +2</span>' in summary_von(sl, "fernwerk-studio/beta"), summary_von(sl, "fernwerk-studio/beta")[-300:]
 
 # (6b) Server hinter main (02.10.2026): eigene Art im Handlungsbedarf, aus derselben Kartenmenge wie Kopfzahl, Kopfzeilen und Lagesatz; der
 # Eintrag und das Paar «Server» im Aufklappdetail tragen laufenden Stand, Zahl hinter main und die Betreffe aus deploy.json. Nur bildrelevante
@@ -2930,7 +2936,7 @@ assert ('<p class="hbart" id="handlung-server">1 Dienst hinter main</p><ul class
         '<span class="hbz hbzwei"><span class="hzeit" translate="no">bbb2222</span> <span translate="no" title="Zweiter">Zweiter</span></span>'
         '<span class="hbz hbzwei"><span class="hzeit" translate="no">ccc3333</span> <span translate="no" title="Erster &lt;b&gt;">Erster &lt;b&gt;</span></span></li></ul>') in hb_s, hb_s[:900]
 assert hb_s.index('id="handlung-server"') < hb_s.index('id="handlung-zweige"'), "Server vor den Zweigen, Reihenfolge der Arten"
-assert '<a href="#hb-server-fernwerk-studio_2f_beta">Server 2 hinter main</a>' in summary_von(ss, "fernwerk-studio/beta") and f"<dt>Server</dt><dd>{srv}</dd>" in zeile_von(ss, "fernwerk-studio/beta")
+assert "Server 2 hinter main" in summary_von(ss, "fernwerk-studio/beta") and '<a href="#hb-server-fernwerk-studio_2f_beta">Server 2 hinter main</a>' in zeile_von(ss, "fernwerk-studio/beta") and f"<dt>Server</dt><dd>{srv}</dd>" in zeile_von(ss, "fernwerk-studio/beta")
 # (6b') Release-Bild mit neuerem Tag v* (14.10.2026): «neuer» aus deploy.json (tools/deploy-stand.sh seit e74e281). Kurzform, Überschrift,
 # Eintrag und Aufklappdetail nennen die neuere Version statt «hinter main», in de und en; die Zeile «v1.0.4 neuere Version verfügbar» aus
 # "commits" entfällt, sie wiederholte den Text. Ein Commit-Bild bleibt «hinter main» (oben).
@@ -2944,7 +2950,7 @@ for sprache_, kurz_, art_, ps_ in (("de", "Server 1 mit neuerer Version v1.0.4",
     assert f'<li><a href="#handlung-server">{art_}</a></li>' in sr and f'<p class="hbart" id="handlung-server">{art_}</p>' in hb_r, (sprache_, hb_r[:900])
     assert (f'<li id="hb-server-fernwerk-studio_2f_beta" title="beta: {kurz_}">' in hb_r and f'<span class="hzeit" translate="no">1.0.3</span> · {ps_}</span></span></li>' in hb_r
             and "hbzwei" not in hb_r.split('id="hb-server-')[1].split("</li>")[0]), (sprache_, hb_r[:900])
-    assert f'<a href="#hb-server-fernwerk-studio_2f_beta">{kurz_}</a>' in summary_von(sr, "fernwerk-studio/beta"), summary_von(sr, "fernwerk-studio/beta")[-300:]
+    assert kurz_ in summary_von(sr, "fernwerk-studio/beta") and f'<a href="#hb-server-fernwerk-studio_2f_beta">{kurz_}</a>' in zeile_von(sr, "fernwerk-studio/beta"), summary_von(sr, "fernwerk-studio/beta")[-300:]
     assert f'<dd><span translate="no">1.0.3</span>, {ps_}</dd>' in zeile_von(sr, "fernwerk-studio/beta"), zeile_von(sr, "fernwerk-studio/beta")[-600:]
 # Lagesatz und Überschrift je Fall aus art_satz: nur Release, Release und Commit-Bild gemischt, nur Commit-Bild (bleibt «hinter main»).
 rel_k, com_k = {"server_befund": True, "server": {"neuer": "1.0.4"}, "branch": "main"}, {"server_befund": True, "server": {}, "branch": "main"}
@@ -3148,15 +3154,18 @@ for d_ in sp_["dienste"]:
     d_["zweck"], d_["link"] = f'Zweck von {d_["name"]}', "https://host-01.example.ts.net:8447/"
 sp_["dienste"][0]["link"] = "https://host-01.example.ts.net/"
 heute_ = jetzt.astimezone(web.TZ).date()
-SPUREN = re.compile(r'<summary><i class="punkt \w+" aria-hidden="true"></i><a class="pname" href="[^"]*" target="_blank" rel="noopener noreferrer" translate="no">[^<]*</a>'
+SPUREN = re.compile(r'<summary><i class="punkt \w+" aria-hidden="true"></i><span class="pname" translate="no">[^<]*</span>'
                     r'<span class="palter dport">\d+</span><span class="palter dzustand">.*?</span>'
                     r'<span class="palter dzeit">[^<]*</span><span class="chev" aria-hidden="true"></span></summary>')
 block_ = web.server_dienste_block(sp_, jetzt)
 assert len(SPUREN.findall(block_)) == len(sp_["dienste"]) == block_.count('class="dienst"'), block_[:600]
-# Dienstname öffnet den Dienst in einem neuen Tab (27.11.2026); ohne Adresse bleibt er Text, nie href="" auf die eigene Seite.
-assert '<a class="pname" href="https://host-01.example.ts.net/" target="_blank" rel="noopener noreferrer" translate="no">' in block_, block_[:600]
+# Die Adresse öffnet den Dienst in einem neuen Tab, seit 03.12.2026 als erste Zeile «Öffnen» im Detail statt am Namen im summary
+# (nie ein Link im summary); ohne Adresse entfällt die Zeile, nie href="" auf die eigene Seite.
+assert ('<div class="ddetail"><div class="dz"><span class="dk">Öffnen</span><span><a class="oeffnen" href="https://host-01.example.ts.net/" target="_blank" '
+        f'rel="noopener noreferrer" translate="no">{sp_["dienste"][0]["name"]} ↗</a></span></div>') in block_, block_[:900]
+assert "<a " not in "".join(re.findall(r"<summary>.*?</summary>", block_)), "nie ein Link im summary"
 ohne_link_ = web.server_dienste_block({**sp_, "dienste": [{**sp_["dienste"][0], "link": ""}]}, jetzt)
-assert f'<span class="pname" translate="no">{sp_["dienste"][0]["name"]}</span>' in ohne_link_ and "<a " not in ohne_link_.split("</summary>")[0], ohne_link_[:400]
+assert f'<span class="pname" translate="no">{sp_["dienste"][0]["name"]}</span>' in ohne_link_ and "<a " not in ohne_link_ and "Öffnen" not in ohne_link_, ohne_link_[:400]
 kopfzeile_ = lambda *k: f'<p class="pgruppe spalten dkopf"><span class="dname">{k[0]}</span><span class="dport">{k[1]}</span><span class="dzustand">{k[2]}</span><span class="pkalter">{k[3]}</span></p>'
 assert block_.startswith(kopfzeile_("Dienst", "Port", "Zustand", "Zuletzt") + '<details class="dienst">') and block_.count("dkopf") == 1, block_[:300]
 with sprache.gilt("en"):
@@ -3170,7 +3179,9 @@ for z_ in block_.split('<details class="dienst">')[1:]:
     kopf_, det_ = z_.split("</summary>")
     assert not re.search(r"-lauf\b|-[a-z]+-1\b|Container|Timer |Deploy", kopf_), kopf_
     assert "Deploy-Stand" in det_ and "Zweck von" not in kopf_ and "pbetreff" not in kopf_, kopf_
-    assert re.match(r'<div class="ddetail"><div class="dz"><span class="dk">Zweck</span><span translate="no">Zweck von ', det_), det_[:200]
+    # erste Zeile «Öffnen» mit der Adresse (03.12.2026, alle Dienste dieses Falls haben eine), danach Zweck
+    assert re.match(r'<div class="ddetail"><div class="dz"><span class="dk">Öffnen</span><span><a class="oeffnen" href="https://host-01\.example\.ts\.net[:/][^"]*" '
+                    r'target="_blank" rel="noopener noreferrer" translate="no">[^<]* ↗</a></span></div><div class="dz"><span class="dk">Zweck</span><span translate="no">Zweck von ', det_), det_[:400]
 assert "beobachter-lauf" in block_[block_.index("</summary>"):] and web.texte_de.T["dn.zweck"] == "Zweck" and web.texte_en.T["dn.zweck"] == "Purpose"
 # Der Zustand als ein Wort in beiden Sprachen, je mit der Zeit des letzten Laufs: heute die Uhrzeit, sonst das Datum.
 assert web.lauf_zeit(web.iso_utc(jetzt), heute_) == web.fmt.uhrzeit(jetzt.astimezone(web.TZ))

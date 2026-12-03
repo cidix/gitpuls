@@ -154,7 +154,6 @@ details.dienst summary, .pgruppe.spalten.dkopf { display: grid; grid-template-co
 details.dienst summary { align-items: center; padding: .4rem 0; font-size: .85rem; line-height: 1.45; cursor: pointer; list-style: none; color: var(--txt); }
 details.dienst summary::-webkit-details-marker { display: none; }
 details.dienst summary::before { content: none; }
-details.dienst summary a { font-weight: 600; }
 .tile.dienste .dname { grid-area: name; } .tile.dienste .dport { grid-area: port; } .tile.dienste .dzustand { grid-area: zustand; }   /* schlägt das spätere .palter { grid-area: alter } */
 /* Reserve in em für «nicht gemessen» (7.32em) und en «not measured» (6.37em), unabhängig von der Schrift des Geräts; die Spur wächst nur, wenn der Zustand vorkommt. */
 .dzustand .muted { display: inline-block; min-width: 8em; }
@@ -691,3 +690,6 @@ details.hbeintrag > summary::before, details.heute-rest > summary::before { cont
 }
 .tile.kpi.umschalt > .stapel { flex: 1; }
 .tile.kpi.umschalt .fenster, .tile.kpi.umschalt .fenster[hidden] { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+
+/* Links im Aufklappdetail (03.12.2026): mindestens 24 px hoch (axe target-size); ein Innenabstand an einem Inline-Element verschiebt keine Zeile */
+.oeffnen, .pmeta a[href^="#hb-"] { padding-block: .3rem; }
