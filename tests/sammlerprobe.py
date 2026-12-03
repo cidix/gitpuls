@@ -9,11 +9,14 @@ import zlib
 from app import db, github, sammler
 
 
-def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_seite=None, stempel_vorzeitig=False, ids=None, weiterleitung=None, tags=None):
+def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_seite=None, stempel_vorzeitig=False, ids=None, weiterleitung=None, tags=None,
+         nach_id=None):
     """ids: Name -> GitHub-ID; ohne Angabe eine aus dem Namen abgeleitete Zahl, eine Umbenennung braucht die ID ausdrücklich.
     weiterleitung: alter Name -> (neuer Name, id), wie GitHub einen umbenannten Namen per 301 beantwortet.
+    nach_id: GitHub-ID -> Antwort auf repositories/{id}: ein HTTP-Status (Fehler des Repos), eine Ausnahme, die der Abruf wirft, oder ein
+    Objekt; ohne Eintrag 502.
     tags: die Tag-Liste von cidix/gitpuls (v2.9.0) als Liste von Objekten oder eine Ausnahme, die der Abruf wirft; ohne Angabe leer."""
-    pushed, ids, weiterleitung = pushed or {}, ids or {}, weiterleitung or {}
+    pushed, ids, weiterleitung, nach_id = pushed or {}, ids or {}, weiterleitung or {}, nach_id or {}
     groesse = -(-len(gelistet) // seiten) or 1
 
     def user_repos():
@@ -43,6 +46,15 @@ def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_sei
         if pfad.startswith("repos/") and pfad.count("/") == 2 and pfad[6:] in weiterleitung:
             neu, nr = weiterleitung[pfad[6:]]
             return {"full_name": neu, "id": nr}, {}
+        if pfad.startswith("repositories/") and int(pfad[13:]) in nach_id:
+            antwort = nach_id[int(pfad[13:])]
+            if isinstance(antwort, BaseException):
+                raise antwort
+            if isinstance(antwort, int):
+                fehler = github.GitHubFehler(f"nachgebaut: {pfad} antwortet {antwort}")
+                fehler.status, fehler.global_ = antwort, False
+                raise fehler
+            return antwort, {}
         if "/dependabot/" in pfad:   # keine offenen Warnungen
             return [], {}
         if "/actions/" in pfad:   # kein Actions-Lauf: GitHub antwortet 200 mit leerer Liste (gemessen live am 03.10.2026, 7 Repos); ein 404 wäre

@@ -411,6 +411,23 @@ def werk(c, alles, ende=None):
             continue
         if j["id"] in gelistet and gelistet[j["id"]] != alt:
             umbenennen(c, alt, gelistet[j["id"]])
+    # Gelöscht statt nur nicht gelistet (03.12.2026, Anlass: ein gelöschtes Test-Repo zeigte 24 Stunden lang seine
+    # Sicherheitswarnung): fehlt eine bekannte ID in der vollständig geholten Liste (archivierte zählen als gelistet), fragt der Sammler
+    # repositories/{id}. Nur 404 heisst gelöscht: die Zeile in repos fällt weg und mit ihr das Repo samt Zweigen und Warnungen von der
+    # Seite, die Commits bleiben. Jede andere Antwort und jeder Fehler, auch Netz und Zeitüberschreitung, lässt die Karenz greifen. Ist der Name
+    # wieder gelistet (gelöscht und neu angelegt, neue ID), übernimmt die Zeile wie bisher das neue Repo samt Neuimport (import_id).
+    ids, namen = {r["id"] for r in gelesen}, {r["full_name"] for r in gelesen}
+    for alt, nr in c.execute("SELECT repo, id FROM repos WHERE id IS NOT NULL").fetchall():
+        if nr in ids or alt in namen:
+            continue
+        try:
+            github.objekt(f"repositories/{nr}", id=int)
+        except github.GitHubFehler as e:
+            if e.status == 404:
+                c.execute("DELETE FROM repos WHERE repo = ?", (alt,))
+                print(f"gelöscht: {alt} (GitHub-ID {nr} antwortet 404), Commits bleiben", flush=True)
+        except OSError:
+            pass
     # Abrufstand je Repo (03.10.2026, Codex-Audit), gelesen nach den Umbenennungen, die ihn mitnehmen. Bis dahin galt für alle Repos ein
     # Fenster ab MAX(zeitstempel_utc) minus sieben Tage: ein einziger Commit mit Autordatum in der Zukunft schob es für alle Repos über
     # jetzt hinaus, und ein erstmals sichtbares älteres Repo wurde nie ganz gelesen. Jetzt: ohne Abrufstand oder mit anderem

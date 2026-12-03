@@ -89,7 +89,7 @@ Follows the system setting, or pick one yourself.
 ## Try it with demo data
 
 ```sh
-docker run --rm -p 127.0.0.1:8789:8789 -e GITPULS_DEMO=1 ghcr.io/cidix/gitpuls:2.9.4
+docker run --rm -p 127.0.0.1:8789:8789 -e GITPULS_DEMO=1 ghcr.io/cidix/gitpuls:2.9.5
 ```
 
 Open http://127.0.0.1:8789. The image shows a built-in demo data set with invented names at a fixed point in time. It needs no token, no volume and no other setting, and it never contacts GitHub.
@@ -138,7 +138,7 @@ Without Actions or Dependabot alerts the dashboard shows "not measured" for thos
 | `GITPULS_TOKENDATEI` | `./github.env` | File with `GITHUB_TOKEN=...`. |
 | `GITPULS_VOLUME` | `gitpuls-daten` | Docker volume for the database. |
 | `GITPULS_TAKT_MIN` | `60` | Collector interval inside the container in minutes. `0` disables it; a negative, infinite or non-numeric value stops the start with an error. |
-| `GITPULS_TAG` | `2.9.4` | Image tag. The footer shows the version built into the image; an image built from source shows this tag instead. |
+| `GITPULS_TAG` | `2.9.5` | Image tag. The footer shows the version built into the image; an image built from source shows this tag instead. |
 | `GITPULS_DIENSTE` | `tools/dienste.json` | Service table for the server zone (example: `tools/dienste.beispiel.json`). Service names must be unique; an invalid entry is shown as "not measured" and affects only itself. Optional per service: `lauf_status`, the address of a JSON status of its last run (`ergebnis` one of `fertig`, `unvollständig`, `übersprungen`, `abgebrochen`, plus `fertig`, `gesamt` and the lists `nicht_erreicht`, `nicht_eingelesen`, `endpoint_fehlgeschlagen`); an incomplete run shows as a warning with the number of affected sites, any other answer as "not measured". |
 | `GITPULS_PRODUKT` | empty | Product line of the machine shown in the server zone. |
 | `GITPULS_SERVER_ZIEL`, `GITPULS_DEPLOY_ZIEL` | in the volume | Where the host scripts write `server.json` and `deploy.json`. |

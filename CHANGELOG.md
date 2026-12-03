@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.5] - 2026-12-03
+
+### Fixed
+
+- A deleted repository leaves the page with the next collector run instead of staying visible for 24 hours with its findings. When a known repository is missing from the complete list, the collector asks GitHub for its ID: 404 means deleted, and the repository is removed while its commits stay in the database. A rename still moves the history to the new name. Any other answer, an error or a timeout keeps the 24-hour grace period, and an interrupted list request still changes nothing.
+
 ## [2.9.4] - 2026-12-03
 
 ### Fixed
@@ -311,7 +317,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.4...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.5...HEAD
+[2.9.5]: https://github.com/cidix/gitpuls/compare/v2.9.4...v2.9.5
 [2.9.4]: https://github.com/cidix/gitpuls/compare/v2.9.3...v2.9.4
 [2.9.3]: https://github.com/cidix/gitpuls/compare/v2.9.2...v2.9.3
 [2.9.2]: https://github.com/cidix/gitpuls/compare/v2.9.1...v2.9.2
