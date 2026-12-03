@@ -199,7 +199,7 @@ css_ = (WURZEL / "app" / "web" / "style.css").read_text()
 assert ".tile.kpi .delta .vwert { color: var(--eis); }" in css_ and ".tile.kpi .delta, .tile.kpi .delta.bezug { font-size: .75rem; line-height: 1.45; color: var(--hin); }" in css_
 # Kein Umschalter mehr: weder Knöpfe noch Skript noch Stil noch Texte.
 for s_ in (hole("/?lang=de"), hole("/?lang=en")):
-    assert "data-lang=" not in s_ and "sprache" not in re.sub(r'class="[^"]*"', "", s_[:s_.index("<main>")]).lower() and 'class="seg small sprache"' not in s_
+    assert "data-lang=" not in s_ and "sprache" not in re.sub(r'class="[^"]*"', "", s_[:s_.index("<main id=\"main\"")]).lower() and 'class="seg small sprache"' not in s_
 assert "cookie" not in web.SKRIPT.lower() and ".sprache" not in web.SKRIPT and ".sprache" not in css_ and "sprache.aria" not in de.T
 # ?handlung= (seit 04.10.2026): alle Einträge stehen offen, ohne Grenze je Art und ohne «alle N anzeigen»; das entfallene zweige-alle
 # und fremde Zeichen fallen weg, lang, ruhend und rueckblick bleiben dabei wirksam.

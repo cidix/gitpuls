@@ -355,7 +355,7 @@ def pruefe_kopf(s, befunde):
     # Unterzeile «diese Woche nach Repo», auch ohne Commit; dann in der Legende nur der gedämpfte Fleck und die 0.
     assert ring.endswith('</ul></div><span>diese Woche nach Repo</span></div>'), ring[-200:]
     if not anteile:
-        assert '<circle class="rseg srest"' in ring and 'nach Repo, 0"' in ring and ring.count("<li>") == 1, ring
+        assert '<path class="rseg srest"' in ring and 'nach Repo, 0"' in ring and ring.count("<li>") == 1, ring
         assert '<ul class="rlegende"><li><i class="sw srest" aria-hidden="true"></i><span class="rzahl">0</span></li></ul>' in ring, ring
     assert "fbalken" not in lage, "die Anteilbalken der Rangliste sind weg"
     block = lage[i_bf:i_serie]
@@ -1301,7 +1301,7 @@ with db.verbinden() as c2:
 # Woche Mo 30.03. bis jetzt: 30.03. und 31.03. 09:00 (13:00 liegt nach jetzt); Vorwoche bis Di 24.03. 12:00: 23.03. und 24.03. 11:00.
 assert (wo_u["tage"], wo_u["n"], wo_u["vor"], wo_u["zeile1"]) == ([1, 1], 2, 2, "Vorwoche zum selben Zeitpunkt: 2, 0%"), wo_u
 assert wo_u["vorwoche"] == [1, 2, 0, 0, 0, 0, 1] and wo_u["label"] == "Commits diese Woche" and len(wo_u["xlabels"]) == 7, "ganze Vorwoche je Wochentag, sieben Plätze"
-g_u = web.kachel_block(wo_u, web.umschalter("k2", "woche"), False)
+g_u = web.kachel_block(wo_u, web.umschalter("k2", "woche", "seg.aria_k2"), False)
 assert g_u.count("<rect") == 2 and g_u.count('<path class="schnitt ref"') == 1 and g_u.count('<span class="platz"') == 7, "künftige Tage leer, Achse ganze Woche"
 # Ganze Vorwoche Mo 23.03. bis So 29.03. als absolute Zahl (26.10.2026): 1 + 2 + 1 aus den Rohdaten, als dritte Metazeile, ohne Prozent.
 assert '<span class="delta bezug zeilen">Ganze Vorwoche: <span class="kwert">4</span></span></div>' in g_u, g_u[:1500]
@@ -1316,12 +1316,17 @@ assert [s[4] for s in stellen_u] == ["1", "2", "0", "0", "0", "0", "1"], stellen
 assert (mo_u["n"], mo_u["vor"], mo_u["label"], mo_u["zeile1"]) == (7, 2, "Commits diesen Monat", "Vormonat zum selben Zeitpunkt: 2, +250%"), mo_u
 assert len(mo_u["voll"]) == 31 and mo_u["voll"][-1] == (1.0, 7) and len(mo_u["vergleich"]) == 28 and mo_u["vergleich"][-1] == (27 / 30, 3) and mo_u["x"] == ("01.03.", "31.03."), mo_u["x"]
 s_u = web.seite(jetzt=ju)
-for g_, segmente in (("k2", ("7 Tage", "Woche")), ("k3", ("30 Tage", "Monat"))):
-    navs = re.findall(rf'<nav class="seg klein umschalter" aria-label="Zeitraum der Kachel" data-gruppe="{g_}">(.*?)</nav>', s_u)
+# je Kachel ein eigenes aria-label: zwei nav mit demselben Namen sind für axe landmark-unique (Demo-Kopie, 03.12.2026)
+for g_, segmente, aria_ in (("k2", ("7 Tage", "Woche"), "Zeitraum der Kachel Woche"), ("k3", ("30 Tage", "Monat"), "Zeitraum der Kachel Monat")):
+    navs = re.findall(rf'<nav class="seg klein umschalter" aria-label="{aria_}" data-gruppe="{g_}">(.*?)</nav>', s_u)
     assert len(navs) == len(segmente) and all(re.findall(r">([^<]+)</button>", n) == list(segmente) for n in navs), (g_, navs)
     assert [re.search(r'data-fenster="(\w+)" aria-pressed="true"', n).group(1) for n in navs] == [x for x, _ in web.UMSCHALTER[g_]], "jedes Fenster drückt sich selbst"
     sichtbar_u = re.findall(rf'<div class="fenster" data-gruppe="{g_}" data-fenster="(\w+)">', s_u)
     assert sichtbar_u == [web.UMSCHALTER[g_][0][0]] * (3 if g_ == "k2" else 1), (g_, sichtbar_u)   # k2: Kachel, Lagesatz, Ring
+# Sprunglink als erstes Element im body, Ziel ist main mit id und tabindex -1 (Fokus nach Enter)
+assert re.search(r'<body>\s*<a class="btn sprung" href="#main">Zum Inhalt</a>', s_u) and s_u.count('<main id="main" tabindex="-1">') == 1, "Sprunglink oder Ziel #main fehlt"
+# Ring ohne pathLength an circle (Validator), als path mit pathLength 100
+assert "<circle" not in s_u and 'pathLength="100"' in s_u, "Ring als path"
 assert "localStorage.setItem('gitpuls-'+g,f)" in web.SKRIPT and "localStorage.getItem('gitpuls-'+g)" in web.SKRIPT and "localStorage.setItem(nav.dataset.speicher,f)" in web.SKRIPT
 assert 'data-speicher="gitpuls-rueckblick"' in s_u and "grid-column: 1 / -1" in " ".join(regeln[".tile .wert.mit-nav > :not(.big):not(.umschalter)"]), "Rückblick gemerkt, Umschalter neben der Zahl"
 assert s_u.count('<div class="wert mit-nav"><span class="big mid">') == 4, "Umschalter in der Zahlenzeile aller vier Fenster"
@@ -2415,7 +2420,7 @@ with db.verbinden() as c2:
                             (datetime.combine(jk.date() - timedelta(days=6), time(0), web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), jk.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchone()[0]
 assert sieben_kachel == summe7_sql, (sieben_kachel, summe7_sql)
 legende_von = lambda h: re.findall(r'<li><i class="sw (s1|s2|s3|srest)" aria-hidden="true"></i><span class="rname" title="[^"]*">([^<]*)</span><span class="rzahl">([^<]*)</span><span class="ranteil">([^<]*)</span></li>', h)
-segmente_von = lambda h: [(k, float(l), float(o)) for k, l, o in re.findall(r'<circle class="rseg (s1|s2|s3|srest)" cx="21" cy="21" r="15.9155" pathLength="100" stroke-dasharray="([\d.]+) [\d.]+" stroke-dashoffset="(-?[\d.]+)"', h)]
+segmente_von = lambda h: [(k, float(l), float(o)) for k, l, o in re.findall(r'<path class="rseg (s1|s2|s3|srest)" d="M36.9155 21A15.9155 15.9155 0 0 1 5.0845 21A15.9155 15.9155 0 0 1 36.9155 21" pathLength="100" stroke-dasharray="([\d.]+) [\d.]+" stroke-dashoffset="(-?[\d.]+)"', h)]
 rang_k = [(n, z, a_) for _, n, z, a_ in legende_von(fassung(sk, "woche"))]
 # Fassung 7 Tage (30.09.2026, Vorgabe): c hat am 19. und 20.09. je drei Commits dazu, die Summe ist 18.
 assert [(n, z, a_) for _, n, z, a_ in legende_von(fassung(sk, "7"))] == [("c", "8", "44%"), ("a", "5", "28%"), ("b", "3", "17%"), ("1 weiteres", "2", "11%")]
@@ -2551,7 +2556,7 @@ assert web.handlung_zeichen("zweige-alle,zweige") == frozenset() and s7o.count('
 s_leer = web.seite(jetzt=datetime(2026, 10, 7, 12, 0, tzinfo=web.TZ))
 ring_leer = s_leer[s_leer.index('<div class="n ring-spalte">'):s_leer.index('<div class="n befunde">')]
 leer_ring = lambda ab, aria, unter: ('<div class="n ring-spalte"><div class="ringbox"><svg class="ring" viewBox="0 0 42 42" width="112" height="112" role="img" '
-    f'aria-label="Commits {aria} ab {ab} nach Repo, 0"><circle class="rseg srest" cx="21" cy="21" r="15.9155" pathLength="100" stroke-dasharray="100.000 0.000" '
+    f'aria-label="Commits {aria} ab {ab} nach Repo, 0"><path class="rseg srest" d="M36.9155 21A15.9155 15.9155 0 0 1 5.0845 21A15.9155 15.9155 0 0 1 36.9155 21" pathLength="100" stroke-dasharray="100.000 0.000" '
     'stroke-dashoffset="-0.000" transform="rotate(-90 21 21)"/></svg><ul class="rlegende"><li><i class="sw srest" aria-hidden="true"></i><span class="rzahl">0</span>'
     f'</li></ul></div><span>{unter}</span></div>')
 assert ring_leer == (leer_ring("01.10.", "der letzten 7 Tage", "in den letzten 7 Tagen nach Repo") + '</div><div class="fenster" data-gruppe="k2" data-fenster="woche" hidden>'

@@ -55,6 +55,10 @@ p.muted { font-size: .85rem; margin: var(--s3) 0 0; }
 .btn.lauf svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .btn.lauf.laeuft svg { animation: dreh 1s linear infinite; }
 .btn[disabled] { color: var(--lbl); cursor: default; }
+/* Sprunglink: ausser Sicht, bis er den Fokus hat; Form aus .btn */
+.sprung { position: absolute; left: var(--s3); top: -4rem; z-index: 10; }
+.sprung:focus { top: var(--s3); }
+#main:focus { outline: none; }
 button:active { transform: scale(.985); }
 @keyframes dreh { to { transform: rotate(360deg); } }
 /* Kopf der GitHub-Zone (13.09.2026): der Lagesatz als eigene Zeile über die volle Breite in seiner Grösse .f, darunter die

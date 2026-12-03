@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-03
+
+### Fixed
+
+- The page passes the W3C validator: the ring segments are paths with `pathLength`, which SVG allows on `path` and not on `circle`; the ring looks the same.
+- A skip link is the first element of the page and leads to `<main id="main">`; it stays out of sight until it has keyboard focus.
+- The two period toggles of the tiles have their own accessible names ("Week tile period", "Month tile period"), so screen readers can tell the two navigation landmarks apart.
+
 ## [2.9.1] - 2026-12-02
 
 ### Fixed
@@ -290,7 +298,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.1...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.2...HEAD
+[2.9.2]: https://github.com/cidix/gitpuls/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/cidix/gitpuls/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/cidix/gitpuls/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/cidix/gitpuls/compare/v2.7.7...v2.8.0

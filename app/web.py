@@ -2080,6 +2080,8 @@ def repos_html(karten):
     return f'<div class="n repos-spalte"><b>{fmt.zahl(len(karten))}</b><span>{html.escape(t("kopf.repos", len(karten), aktiv))}</span></div>'
 
 
+# Kreis um 21/21 mit r 15.9155 wie <circle>: Start bei 3 Uhr, im Uhrzeigersinn, zwei Halbbögen
+RING_PFAD = "M36.9155 21A15.9155 15.9155 0 0 1 5.0845 21A15.9155 15.9155 0 0 1 36.9155 21"
 RING_STUFEN = ("s1", "s2", "s3")   # volle Akzentfarbe, zwei Drittel, ein Drittel Deckkraft (style.css); der Rest gedämpft
 
 
@@ -2089,7 +2091,7 @@ def ring_html(rang, summe, repos_n, montag, sieben=False):
     abgestuft, daneben die Legende mit Zahl und Anteil (Name einzeilig abgeschnitten, voll im title), darunter gedämpft «diese Woche
     nach Repo»; die Repozahl steht in Kopfspalte 3 neben der Serie (repos_html). Seit dem Feinschliff
     desselben Tages ohne Überschrift und mit leerer Ringmitte: die Spalte ist gebaut wie Serie und Zweige (.n), oben das
-    Sichtbare, darunter die eine Zeile. Die Segmente laufen über pathLength 100, ihre Länge IST der Anteil. Ohne Commit in
+    Sichtbare, darunter die eine Zeile. Die Segmente laufen über pathLength 100, ihre Länge IST der Anteil; der Kreis ist ein path (RING_PFAD), weil der W3C-Validator pathLength nur an path zulässt (03.12.2026). Ohne Commit in
     der Woche (26.10.2026) derselbe Ring als ein geschlossenes gedämpftes Segment, in der Legende nur der Fleck und die 0, statt des
     Leersatzes, der die Spalte anders baute als die zwei daneben. `montag` bleibt für die Beschriftung des Segments im aria-label."""
     teile = [(n, w, a, RING_STUFEN[i]) for i, (n, w, a) in enumerate(rang)]
@@ -2101,7 +2103,7 @@ def ring_html(rang, summe, repos_n, montag, sieben=False):
         teile = [("", 0, 100, "srest")]
     segmente, ab = [], 0.0
     for _, _, a, k in teile:
-        segmente.append(f'<circle class="rseg {k}" cx="21" cy="21" r="15.9155" pathLength="100" '
+        segmente.append(f'<path class="rseg {k}" d="{RING_PFAD}" pathLength="100" '
                         f'stroke-dasharray="{a:.3f} {100 - a:.3f}" stroke-dashoffset="{-ab:.3f}" transform="rotate(-90 21 21)"/>')
         ab += a
     teile_aria = ", ".join(f'{n} {fmt.prozent(a)}' for n, _, a, _ in teile) if summe else fmt.zahl(0)
@@ -2536,7 +2538,7 @@ UMSCHALTER = {"k2": (("7", "seg.7"), ("woche", "seg.woche")), "k3": (("30", "seg
               "pd": (("7", "seg.woche"), ("30", "seg.30"), ("60", "seg.60"), ("90", "seg.90"))}
 
 
-def umschalter(gruppe, wahl, aria="seg.aria"):
+def umschalter(gruppe, wahl, aria):
     """Segmente im Stil der Reiter des Rückblicks, klein. Jedes Fenster trägt seinen eigenen Umschalter mit sich selbst gedrückt; das Skript
     zeigt alle Fenster der Gruppe um, auch Lagesatz und Ring im Kopf (Gruppe k2), und merkt die Wahl im localStorage."""
     knoepfe = "".join(f'<button type="button" data-fenster="{s}" aria-pressed="{str(s == wahl).lower()}">{html.escape(t(l))}</button>'
@@ -2547,7 +2549,7 @@ def umschalter(gruppe, wahl, aria="seg.aria"):
 def umschalt_kachel(gruppe, varianten):
     """Eine Kachel, darin die Fenster übereinander in einer Rasterzelle (.stapel), alle ausser der Vorgabe hidden."""
     fenster = "".join(f'<div class="fenster" data-gruppe="{gruppe}" data-fenster="{s}"{"" if i == 0 else " hidden"}>'
-                      f'{block(f"Kachel {k['label']}", kachel_block, k, umschalter(gruppe, s), False)}</div>' for i, (s, k) in enumerate(varianten))
+                      f'{block(f"Kachel {k['label']}", kachel_block, k, umschalter(gruppe, s, {"k2": "seg.aria_k2", "k3": "seg.aria_k3"}[gruppe]), False)}</div>' for i, (s, k) in enumerate(varianten))
     return f'<div class="card tile kpi umschalt"><div class="stapel">{fenster}</div></div>'
 
 
@@ -3014,8 +3016,9 @@ def _seite(jetzt, rueckblick, ruhend, lang_param, handlung_offen=frozenset(), he
 <link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" href="{STATIK["icon.svg"]}" type="image/svg+xml"><link rel="apple-touch-icon" href="{STATIK["apple-touch-icon.png"]}">
 {MODUS_KOPF}{WAHL_KOPF}<link rel="stylesheet" href="{STATIK["tokens.css"]}"><link rel="stylesheet" href="{STATIK["style.css"]}"></head>
 <body>
+<a class="btn sprung" href="#main">{t("sprung")}</a>
 <header><h1><a href="{f"/?lang={sprache}" if lang_param else "/"}">gitpuls</a></h1><div class="schalter"><nav class="seg klein modus" aria-label="{t("modus.aria")}">{"".join(f'<button type="button" data-wahl="{w}">{t(k)}</button>' for w, k in MODI)}</nav></div></header>
-<main>
+<main id="main" tabindex="-1">
 {server}
 <section class="zone github">
 <div class="zonenkopf"><h2>GitHub</h2>
