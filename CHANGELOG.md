@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.4] - 2026-12-03
+
+### Fixed
+
+- Every link in the summary at the top and every row of the "Today" tile has a hit area of at least 24 by 24 px (WCAG 2.5.8). The lines under the number of findings and the rows of the tile now stand 24 px apart; the header row grows by about 46 px, and the "Today" tile shows one latest commit fewer next to the other tiles.
+
 ## [2.9.3] - 2026-12-03
 
 ### Changed
@@ -305,7 +311,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.3...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.4...HEAD
+[2.9.4]: https://github.com/cidix/gitpuls/compare/v2.9.3...v2.9.4
 [2.9.3]: https://github.com/cidix/gitpuls/compare/v2.9.2...v2.9.3
 [2.9.2]: https://github.com/cidix/gitpuls/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/cidix/gitpuls/compare/v2.9.0...v2.9.1

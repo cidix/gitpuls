@@ -2417,7 +2417,10 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
 # Die Restzeile «und N weitere Repos» hat dieselbe Höhe und denselben Abstand und zählt mit.
 # Untereinander (unter 820 px) gilt die Rechnung nicht, dort stehen alle Repos.
 # ponytail: die Werte folgen dem Stylesheet nicht von selbst; wer dort Schrift, Abstände oder die Kurvenhöhe ändert, misst neu.
-HEUTE_PLATZ_PX, HEUTE_ZEILE_PX, HEUTE_ABSTAND_PX = 190.95, 17.91, 3.19
+# Seit 03.12.2026 (WCAG 2.5.8, axe target-size) ist jede Zeile der Aufteilung 24 px hoch ohne Zeilenabstand; die Einträge der
+# Commitliste darunter sind keine Links und bleiben bei 17.91 px mit 3.19 px Abstand (HEUTE_EINTRAG_PX, HEUTE_EINTRAG_ABSTAND_PX).
+HEUTE_PLATZ_PX, HEUTE_ZEILE_PX, HEUTE_ABSTAND_PX = 190.95, 24, 0
+HEUTE_EINTRAG_PX, HEUTE_EINTRAG_ABSTAND_PX = 17.91, 3.19
 HEUTE_MIN, HEUTE_MAX = 2, 8
 # Commitliste unter der Aufteilung (25.09.2026): 12 px Abstand, die gedämpfte Zeile «Zuletzt», dann die Einträge im selben Raster
 # wie die Aufteilung; die letzte Zeile endet mindestens 4 px über der Innenkante. Gemessen in Chrome am 25.09.2026 bei 1280 px:
@@ -2442,8 +2445,8 @@ def heute_commit_plaetze(zeilen_oben, platz_px=HEUTE_PLATZ_PX):
     der `zeilen_oben` Zeilen der Aufteilung samt Restzeile, des Abstands, der Zeile «Zuletzt» und des Rands zur Innenkante.
     Null, wenn kein ganzer Eintrag passt; dann entfallen Zeile und Liste."""
     belegt = zeilen_oben * HEUTE_ZEILE_PX + max(zeilen_oben - 1, 0) * HEUTE_ABSTAND_PX
-    frei = platz_px - belegt - HEUTE_LISTE_ABSTAND_PX - HEUTE_LISTE_KOPF_PX - HEUTE_ABSTAND_PX - HEUTE_RAND_PX
-    return max(0, int((frei + HEUTE_ABSTAND_PX) // (HEUTE_ZEILE_PX + HEUTE_ABSTAND_PX)))
+    frei = platz_px - belegt - HEUTE_LISTE_ABSTAND_PX - HEUTE_LISTE_KOPF_PX - HEUTE_EINTRAG_ABSTAND_PX - HEUTE_RAND_PX
+    return max(0, int((frei + HEUTE_EINTRAG_ABSTAND_PX) // (HEUTE_EINTRAG_PX + HEUTE_EINTRAG_ABSTAND_PX)))
 
 
 def heute_commits(commits, n_breit):

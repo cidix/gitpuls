@@ -592,7 +592,7 @@ assert not any(re.search(r"border|outline|box-shadow", d) for d in regeln[".n"] 
 # Kopfspalte 3 hat als Mindesthöhe ihren vollen Stand (Zahl, Abstand, vier Zeilen), die Kopfreihe hängt nicht an der Zahl der Befunde.
 # Seit 02.10.2026 dazu der Innenabstand der Kacheln (--s5), damit die Spalte auf der Innenkante der Kachel darunter beginnt.
 # Seit 09.10.2026 gilt die Mindesthöhe nur nebeneinander: einspaltig entfällt sie, die Kopfspalten stehen dort mit --s5 wie Serie und Repos.
-assert regeln[".n.befunde"] == [" padding-inline-start: var(--s5); ", " min-height: calc(2rem + .75rem + .75rem * 1.3 + .4rem + 5 * .75rem * 1.2); ", " min-height: 0; "], regeln.get(".n.befunde")
+assert regeln[".n.befunde"] == [" padding-inline-start: var(--s5); ", " min-height: calc(2rem + .75rem + .75rem * 1.3 + .4rem + 5 * 24px); ", " min-height: 0; "], regeln.get(".n.befunde")
 assert "@media (max-width: 820px) { .n.befunde { min-height: 0; } .nums { row-gap: var(--s5); } }" in css and "gap: var(--s5)" in " ".join(regeln[".npaar"])
 # Aufklapper im Handlungsbedarf (30.09.2026): der Warnungseintrag ohne den allgemeinen Chevron als ::before, mit dem
 # Chevron der Gruppe «Ohne Commits diese Woche» aus denselben Regeln für Lage und Drehung, keine eigenen Werte.
@@ -607,7 +607,7 @@ for art_ in ("hbeintrag",):
 assert "margin: .4rem 0 0" in " ".join(regeln[".barten"]) and "color: var(--txt)" in " ".join(regeln[".barten li"]) and "color: var(--txt)" in " ".join(regeln[".barten a"])
 # Die Mindesthöhe rechnet mit .75rem × 1.25 je Artzeile; eine andere Zeilenhöhe hebt die Kopfreihe über die Ringspalte (111.59 px).
 # Seit 26.09.2026 Zeilenhöhe 1.2: fünf Arten (mit «nicht abrufbar») bleiben mit 138 px unter der Ringspalte (139.59 px).
-assert "font-size: .75rem; line-height: 1.2;" in " ".join(regeln[".barten li"]) and "* .75rem * 1.2)" in " ".join(regeln[".n.befunde"]), regeln[".barten li"]
+assert "font-size: .75rem; line-height: 1.2;" in " ".join(regeln[".barten li"]) and "+ 5 * 24px)" in " ".join(regeln[".n.befunde"]), regeln[".barten li"]
 assert 'content: "•"' in " ".join(regeln[".barten li::before"]) and "color: var(--eis)" in " ".join(regeln[".barten li::before"])
 assert "text-decoration: underline" in " ".join(regeln[".barten a:hover"]) and ".bart" not in regeln, regeln.get(".barten a:hover")
 assert "color: var(--eis)" in " ".join(regeln[".n b"]), regeln[".n b"]
@@ -1421,8 +1421,8 @@ db.DB = haupt_h
 # Platz: Zeilen aus Kachelhöhe und Zeilenhöhe, Untergrenze zwei, Obergrenze acht, die Restzeile nimmt eine Zeile. Die
 # Erwartung rechnet die Zeilen unabhängig aus Platz und Zeile: Zeilen z brauchen z × Zeile + (z − 1) × Abstand.
 zeilen_fuer = lambda platz: max(z for z in range(0, 50) if z * web.HEUTE_ZEILE_PX + max(z - 1, 0) * web.HEUTE_ABSTAND_PX <= platz)
-# 9 passen bei 190.95 px (gemessen 26.10.2026, vorher 8 bei 173.58 px): 9 × 17.91 + 8 × 3.19 = 186.71, die Obergrenze bleibt acht.
-assert zeilen_fuer(web.HEUTE_PLATZ_PX) == 9 and min(web.HEUTE_MAX, zeilen_fuer(web.HEUTE_PLATZ_PX)) == 8, zeilen_fuer(web.HEUTE_PLATZ_PX)
+# 7 passen bei 190.95 px seit den 24 px hohen Zeilen ohne Abstand (03.12.2026, WCAG 2.5.8): 7 × 24 = 168, 8 × 24 = 192.
+assert zeilen_fuer(web.HEUTE_PLATZ_PX) == 7 and min(web.HEUTE_MAX, zeilen_fuer(web.HEUTE_PLATZ_PX)) == 7, zeilen_fuer(web.HEUTE_PLATZ_PX)
 for platz in (10, 30, 60, 100, 172.17, 182.97, 400, 1000):
     grenze = max(2, min(8, zeilen_fuer(platz)))
     for n_ in range(0, 25):
@@ -1457,7 +1457,7 @@ assert f'<details class="gruppe heute-rest"><summary>und {12 - (passt - 1)} weit
 assert re.search(r'</ul><details class="gruppe heute-rest"><summary>[^<]*<span class="chev" aria-hidden="true"></span></summary></details>', k12h), k12h[-300:]
 assert ".heute:has(+ details.heute-rest[open]) li.nur-schmal { display: grid; }" in (web.WEB / "style.css").read_text()
 assert "details.hbeintrag > summary::before, details.heute-rest > summary::before { content: none; }" in (web.WEB / "style.css").read_text(), "nur der Chevron rechts, Text auf der Namenskante"
-assert ".heute-rest > summary { color: inherit; }" in (web.WEB / "style.css").read_text(), "Restzeile in --hin wie vor dem Aufklapper"
+assert ".heute-rest > summary { min-height: 24px; display: flex; align-items: center; color: inherit; }" in (web.WEB / "style.css").read_text(), "Restzeile in --hin wie vor dem Aufklapper"
 assert "<details class=\"gruppe heute-rest\" open>" in web.kachel_block(dict(k12, offen=True)), "offen mit ?heute=offen"
 # Pfeil der Restzeile (2.7.4): zu nach rechts wie jeder .chev, offen (auch geladen mit ?heute=offen, open steht im HTML) nach oben;
 # die Regel steht nach der allgemeinen Drehung der Gruppen und gewinnt bei gleicher Spezifität.
@@ -1477,9 +1477,10 @@ assert web.heute_liste([("fernwerk-studio/a", 3, "2026-09-18T08:00:00Z"), ("fern
 def plaetze_roh(zeilen):
     # Die Werte der Liste stehen hier als Messwerte (Platz vom 26.10.2026, Zeile und Abstand vom 25.09.2026), nicht aus web: sonst prüfte
     # sich der Code gegen sich selbst.
-    frei = 190.95 - (zeilen * 17.91 + max(zeilen - 1, 0) * 3.19) - 12 - 17.91 - 3.19 - 4
+    # Seit 03.12.2026 ist eine Zeile der Aufteilung 24 px hoch ohne Abstand (WCAG 2.5.8), die Einträge darunter bleiben 17.91 px mit 3.19 px.
+    frei = 190.95 - zeilen * 24 - 12 - 17.91 - 3.19 - 4
     return max(n for n in range(0, 20) if n == 0 or n * 17.91 + (n - 1) * 3.19 <= frei)
-assert [web.heute_commit_plaetze(z) for z in range(1, 9)] == [plaetze_roh(z) for z in range(1, 9)] and web.heute_commit_plaetze(3) == 4 and web.heute_commit_plaetze(5) == 2 and web.heute_commit_plaetze(7) == 0, [web.heute_commit_plaetze(z) for z in range(1, 9)]
+assert [web.heute_commit_plaetze(z) for z in range(1, 9)] == [plaetze_roh(z) for z in range(1, 9)] and web.heute_commit_plaetze(3) == 4 and web.heute_commit_plaetze(5) == 1 and web.heute_commit_plaetze(7) == 0, [web.heute_commit_plaetze(z) for z in range(1, 9)]
 liste_von = lambda h: re.findall(r'<li( class="nur-(?:breit|schmal)")?><span class="hzeit">([^<]*)</span><span class="hcrepo">([^<]*)</span><span class="hcbetreff" title="([^"]*)" translate="no">([^<]*)</span></li>', h)
 db_liste = db.DB
 db.DB = Path(tempfile.mkdtemp()) / "heute-liste.db"
@@ -1495,10 +1496,10 @@ def heute_mit(repos_, jz_):
     c = db.verbinden(schreibend=True); c.execute("DELETE FROM commits WHERE repo NOT IN (%s)" % ",".join("?" * len(repos_)), repos_); c.commit(); c.close()
     with db.verbinden() as c2:
         return web.kacheldaten(c2, jz_.date(), jz_)[0], heute_roh_von(c2, jz_)[0]
-# (b) 9 Repos (sieben Zeilen und «und 2 weitere Repos») und 7 Repos: nebeneinander keine Liste und keine Zeile «Zuletzt»; untereinander fünf.
+# (b) 9 Repos (sechs Zeilen und «und 3 weitere Repos», seit den 24 px hohen Zeilen vom 03.12.2026) und 7 Repos: nebeneinander keine Liste und keine Zeile «Zuletzt»; untereinander fünf.
 k9, roh9 = heute_mit([f"fernwerk-studio/l{i}" for i in range(9)], jl)
 h9 = web.kachel_block(k9)
-assert '<details class="gruppe heute-rest"><summary>und 2 weitere Repos<span class="chev" aria-hidden="true"></span></summary>' in h9 and '<div class="heute-zuletzt nur-schmal"><p>Zuletzt</p>' in h9 and [x for x, *_ in liste_von(h9)] == [' class="nur-schmal"'] * 5, h9[-900:]
+assert '<details class="gruppe heute-rest"><summary>und 3 weitere Repos<span class="chev" aria-hidden="true"></span></summary>' in h9 and '<div class="heute-zuletzt nur-schmal"><p>Zuletzt</p>' in h9 and [x for x, *_ in liste_von(h9)] == [' class="nur-schmal"'] * 5, h9[-900:]
 k7, roh7 = heute_mit([f"fernwerk-studio/l{i}" for i in range(7)], jl)
 h7 = web.kachel_block(k7)
 # Mit 7 Repos ohne Restzeile passt seit der einzeiligen Codezeile (193.59 px, 25.09.2026) nebeneinander kein Eintrag mehr, untereinander
