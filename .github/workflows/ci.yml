@@ -14,7 +14,7 @@ jobs:
       # Im selben Basisbild wie das Dockerfile: der ISO-Wochenschlüssel in SQL braucht SQLite 3.46, git und bash brauchen die Tests.
       - name: Unit-Tests unter drei Zonen
         run: |
-          docker run --rm -v "$PWD:/w" -w /w python:3.13-slim-trixie@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a sh -c '
+          docker run --rm -v "$PWD:/w" -w /w python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 sh -c '
             apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null &&
             git config --global --add safe.directory /w &&
             pip install -q --disable-pip-version-check --root-user-action=ignore --require-hashes -r requirements.txt &&
