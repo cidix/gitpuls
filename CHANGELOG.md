@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.7] - 2026-12-05
+
+### Changed
+
+- The base image `python:3.13-slim-trixie` is pinned to digest `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7` (was `sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90`). No change to the application.
+
 ## [2.9.6] - 2026-12-04
 
 ### Changed
@@ -325,7 +331,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.6...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.7...HEAD
+[2.9.7]: https://github.com/cidix/gitpuls/compare/v2.9.6...v2.9.7
 [2.9.6]: https://github.com/cidix/gitpuls/compare/v2.9.5...v2.9.6
 [2.9.5]: https://github.com/cidix/gitpuls/compare/v2.9.4...v2.9.5
 [2.9.4]: https://github.com/cidix/gitpuls/compare/v2.9.3...v2.9.4
