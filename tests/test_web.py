@@ -2287,7 +2287,7 @@ fuell = " ".join(regeln[".fbalken i"])
 assert "width: 5rem" in spur and "height: 4px" in spur and "border-radius: 2px" in spur, spur
 assert "background: var(--track)" in spur and "background: var(--eis)" in fuell, (spur, fuell)
 assert min(int(x) for x in re.findall(r"border-radius: (\d+)px", css)) == 2, "2px ist die kleinste Radius-Stufe"
-# Seit 25.09.2026 (Entscheid Cédric) tragen alle Füllbalken den Akzent, auch Arbeitsspeicher und Platte, über EINE Regel;
+# Seit 25.09.2026 (Entscheid) tragen alle Füllbalken den Akzent, auch Arbeitsspeicher und Platte, über EINE Regel;
 # keine Sonderregel je Ort, nirgends Rot, Mint oder ein Wechsel nach Höhe.
 akzent_sel = sorted(sel.strip() for sel, decl in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)) if "fbalken" in sel and "--eis" in decl for sel in sel.split(","))
 assert akzent_sel == [".fbalken i"], akzent_sel

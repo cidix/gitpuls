@@ -190,7 +190,7 @@ details.dienst summary::before { content: none; }
    abgesetzt, kein Umschlagen nach Höhe und kein Rot — das wäre eine Bewertung statt einer Angabe. */
 .mz.anteil > span:last-child { display: flex; align-items: center; gap: var(--s3); }
 .fbalken { flex: none; width: 5rem; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
-/* Seit 25.09.2026 (Entscheid Cédric, ersetzt «die Balken im Block Maschine bleiben gedämpft») trägt jede Füllung die
+/* Seit 25.09.2026 (Entscheid, ersetzt «die Balken im Block Maschine bleiben gedämpft») trägt jede Füllung die
    Akzentfarbe: Heute-Kachel wie Arbeitsspeicher und Platte. Einfarbig, kein Wechsel nach Höhe. */
 .fbalken i { display: block; height: 100%; border-radius: 2px; background: var(--eis); }
 /* Ruhige Fusszeile: drei Spalten, je Angabe eine Zeile, Beschriftung links, Wert rechts */
@@ -290,7 +290,7 @@ details.dienst summary::before { content: none; }
    auf; der Satz steht darin senkrecht mittig und links. Die Liste bleibt oben bündig (seit 13.09.2026). */
 .tile.kpi .heute-leer { flex: 1; display: flex; align-items: center; }
 .tile.kpi .delta, .tile.kpi .delta.bezug { font-size: .75rem; line-height: 1.45; color: var(--hin); }
-/* Der Vergleichswert in der Vergleichszeile: 25.09.2026 in voller Textfarbe, seit 26.09.2026 auf Cédrics Wunsch in Akzentfarbe (ändert
+/* Der Vergleichswert in der Vergleichszeile: 25.09.2026 in voller Textfarbe, seit 26.09.2026 auf Wunsch in Akzentfarbe (ändert
    bewusst den Entscheid vom 20.09.2026, Akzent nur für den laufenden Wert). Beschriftung und Prozent bleiben gedämpft. */
 .tile.kpi .delta .vwert { color: var(--eis); }
 /* Zwei Gruppen je Kachel (26.09.2026): oben Zahl, Titel und Vergleichszeile (.wert, 4 px dazwischen), darunter mit 16 px Abstand die

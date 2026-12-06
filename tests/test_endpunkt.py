@@ -1,4 +1,4 @@
-"""Endpunkt der Kachel 3 (10.10.2026, Befund Cédric 07:28): in «30 Tage» und «Monat» enden volle Linie, Fläche und Punkt an derselben
+"""Endpunkt der Kachel 3 (10.10.2026, Befund 07:28): in «30 Tage» und «Monat» enden volle Linie, Fläche und Punkt an derselben
 Stelle, dem letzten Punkt der Reihe. Bis hier endeten Linie und Fläche einen Tag früher, das letzte Stück war gepunktet und der Punkt stand
 daneben. Geprüft am 10. (Monat und 30 Tage), am 1. (ein einziger Punkt bleibt ein kurzer Strich mit dem Punkt in der Mitte, beide ganz
 in der Zeichenfläche, auch mit der runden Kappe: 1 px sind bei der schmalsten Fläche von 300 px 3.4 Einheiten) und am 25.10.2026 (Ende

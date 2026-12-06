@@ -1892,7 +1892,7 @@ def server_dienste_block(s, jetzt):
             elif alter > DEPLOY_ALT_S:
                 dep = f'<span class="glut">{t("dn.veraltet", zeitpunkt(dp["gemessen"]))}: {dep}</span>'
         det.append(f'<div class="dz"><span class="dk">{t("dn.stand_k")}</span><span>{dep}</span></div>')
-        # Der Name ist Text, die Adresse steht als erste Zeile «Öffnen» im Detail: nie ein Link im summary (Entscheid Cédric 03.12.2026).
+        # Der Name ist Text, die Adresse steht als erste Zeile «Öffnen» im Detail: nie ein Link im summary (Entscheid 03.12.2026).
         name = f'<span class="pname" translate="no">{html.escape(d["name"])}</span>'
         if d.get("link"):
             det.insert(0, f'<div class="dz"><span class="dk">{t("oeffnen")}</span><span>{oeffnen_link(d["link"], d["name"])}</span></div>')
