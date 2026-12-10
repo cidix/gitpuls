@@ -22,6 +22,7 @@
   "platte_frei_bytes": 122602618880,
   "pakete_upgradebar": 0,
   "neustart_noetig": true,
+  "neustart_seit_utc": "2026-12-10T05:25:00Z",
   "unattended_upgrades": true,
   "pakete_quellen": {}
  },

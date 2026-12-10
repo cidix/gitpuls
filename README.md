@@ -43,7 +43,7 @@ The server zone sums up the host in one sentence and lists your services with th
 
 Load, memory, disk and boot time of the machine next to the versions of Docker, Compose, containerd, Tailscale, the system and the kernel.
 
-Rules in INPUT and DOCKER-USER per IP family, whether they survive a reboot, and pending apt updates, including the ones you have to pull by hand. The running rules are compared with the saved ones per table: filter and mangle, and nat and raw per IP family as "same" or "differs", always without the chains, rules and jumps that Docker and tailscaled set themselves on every start. When a reboot is required, the packages that asked for it are named.
+Rules in INPUT and DOCKER-USER per IP family, whether they survive a reboot, and pending apt updates, including the ones you have to pull by hand. The running rules are compared with the saved ones per table: filter and mangle, and nat and raw per IP family as "same" or "differs", always without the chains, rules and jumps that Docker and tailscaled set themselves on every start. When a reboot is required, the packages whose update only takes effect after it are named, with the time since when the reboot is pending.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/server-zone-dark.png">
@@ -89,7 +89,7 @@ Follows the system setting, or pick one yourself.
 ## Try it with demo data
 
 ```sh
-docker run --rm -p 127.0.0.1:8789:8789 -e GITPULS_DEMO=1 ghcr.io/cidix/gitpuls:2.9.7
+docker run --rm -p 127.0.0.1:8789:8789 -e GITPULS_DEMO=1 ghcr.io/cidix/gitpuls:2.10.0
 ```
 
 Open http://127.0.0.1:8789. The image shows a built-in demo data set with invented names at a fixed point in time. It needs no token, no volume and no other setting, and it never contacts GitHub.
@@ -138,7 +138,7 @@ Without Actions or Dependabot alerts the dashboard shows "not measured" for thos
 | `GITPULS_TOKENDATEI` | `./github.env` | File with `GITHUB_TOKEN=...`. |
 | `GITPULS_VOLUME` | `gitpuls-daten` | Docker volume for the database. |
 | `GITPULS_TAKT_MIN` | `60` | Collector interval inside the container in minutes. `0` disables it; a negative, infinite or non-numeric value stops the start with an error. |
-| `GITPULS_TAG` | `2.9.7` | Image tag. The footer shows the version built into the image; an image built from source shows this tag instead. |
+| `GITPULS_TAG` | `2.10.0` | Image tag. The footer shows the version built into the image; an image built from source shows this tag instead. |
 | `GITPULS_DIENSTE` | `tools/dienste.json` | Service table for the server zone (example: `tools/dienste.beispiel.json`). Service names must be unique; an invalid entry is shown as "not measured" and affects only itself. Optional per service: `lauf_status`, the address of a JSON status of its last run (`ergebnis` one of `fertig`, `unvollständig`, `übersprungen`, `abgebrochen`, plus `fertig`, `gesamt` and the lists `nicht_erreicht`, `nicht_eingelesen`, `endpoint_fehlgeschlagen`); an incomplete run shows as a warning with the number of affected sites, any other answer as "not measured". |
 | `GITPULS_PRODUKT` | empty | Product line of the machine shown in the server zone. |
 | `GITPULS_SERVER_ZIEL`, `GITPULS_DEPLOY_ZIEL` | in the volume | Where the host scripts write `server.json` and `deploy.json`. |
@@ -165,7 +165,7 @@ To use an existing volume that `docker compose down -v` must not remove, create 
 - The server zone covers firewall rules from iptables and pending updates from apt only (Debian, Ubuntu). Whether the rules survive a reboot is measured for iptables-persistent only; with ufw or nftables.service it shows "not measured". On a host with nftables and without iptables the rules themselves are "not measured".
 - The comparison of filter and mangle leaves out the chains `ts-*` of tailscaled with their rules and the jumps into them, on both sides: tailscaled sets them on every start and may insert a jump such as `-j ts-forward` at a different position. Docker's own chains in filter (`DOCKER`, `DOCKER-FORWARD`, `DOCKER-ISOLATION-*` and others) are left out as well; `DOCKER-USER` and every other rule in INPUT, FORWARD and OUTPUT stay in the comparison.
 - nat and raw are compared without the lines Docker and tailscaled write on every start: the chains `DOCKER*` and `ts-*` with the jumps into them, `MASQUERADE` per Docker bridge (`docker0`, `br-…`), and in raw the `DROP` per container address and per published port on `127.0.0.1` (only ports with a `DNAT` in the nat chain `DOCKER`). Measured on Docker 29.9 and Tailscale 1.104; every other line, including your own rules on `docker0`, stays in the comparison. A table with only `ACCEPT` policies and no rules counts as empty, like a table that was not saved.
-- The reason for a required reboot comes from `/var/run/reboot-required.pkgs` (Debian, Ubuntu); without that file it shows "reason not reported".
+- The reason for a required reboot comes from `/var/run/reboot-required.pkgs` (Debian, Ubuntu); without that file it shows "reason not reported". The time since when it is pending is the modification time of `/var/run/reboot-required`.
 - `tools/server-stand` reads containers through the `docker` CLI. With rootless Docker, set `DOCKER_HOST` (e.g. `unix:///run/user/1000/docker.sock`) and `GITPULS_SERVER_ZIEL` (the volume's mount point from `docker volume inspect gitpuls-daten`, plus `/server.json`) in `.env`. With Podman, set `GITPULS_SERVER_ZIEL` the same way and install `podman-docker`; without it, containers show "not measured".
 
 ## Security

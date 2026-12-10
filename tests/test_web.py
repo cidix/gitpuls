@@ -41,16 +41,41 @@ for wort in ("Kundenseite", "Preisbeobachter", "gitpuls", "Trainingslog", "Beisp
              "1.102.3", "443, 8443, 8444, 8446", "6.12.101+deb13-amd64", "ufw nicht installiert", "trixie", "unattended-upgrades aktiv"):
     assert wort in s, wort
 satz, ab = web.server_lage(beispiel)
-assert satz.startswith("gitpuls: Timer gitpuls-server fehlt. Neustart nötig, Grund nicht gemeldet. Sonst laufen alle vier Dienste"), satz
+assert satz.startswith("gitpuls: Timer gitpuls-server fehlt. Neustart der Maschine nötig, Grund nicht gemeldet. Sonst laufen alle vier Dienste"), satz
 assert "älter als" not in s and '>Neustart</span><span><span class="glut">nötig</span>, Grund nicht gemeldet</span>' in s
 
-# 2a: Grund für den Neustart aus /var/run/reboot-required.pkgs (15.11.2026): bis zwei Pakete mit Namen, ab drei die ersten zwei und der Rest
-for pakete_, grund_ in ((["linux-image-9.9.9-probe"], "linux-image-9.9.9-probe"), (["linux-image-9.9.9-probe", "libc6"], "linux-image-9.9.9-probe und libc6"),
-                        (["linux-image-9.9.9-probe", "libc6", "dbus", "systemd"], "linux-image-9.9.9-probe, libc6 und 2 weitere"), ([], "Grund nicht gemeldet")):
-    mit_grund = json.loads(json.dumps(beispiel))
-    mit_grund["zustand"]["neustart_pakete"] = pakete_
-    assert f"Neustart nötig, {grund_}." in web.server_lage(mit_grund)[0], (grund_, web.server_lage(mit_grund)[0])
-    assert f'>Neustart</span><span><span class="glut">nötig</span>, {grund_}</span>' in web.server_html(mit_grund, jetzt), grund_
+# 2a: Grund für den Neustart aus /var/run/reboot-required.pkgs (15.11.2026): bis zwei Pakete mit Namen, ab drei die ersten zwei und der Rest.
+# Seit 2.10.0 sagen Lagesatz und Kasten, dass ein eingespieltes Update erst nach dem Neustart der Maschine wirkt, und der Kasten seit wann
+# (neustart_seit_utc; in alter server.json fehlt es, dann entfällt «seit»). Je deutsch und englisch.
+for pakete_, sl_de, mz_de, sl_en, mz_en in (
+        (["dbus"], "das Update von dbus wirkt erst danach", "damit das Update von dbus wirkt", "the update of dbus only takes effect after it", "so the update of dbus takes effect"),
+        (["linux-image-9.9.9-probe", "libc6"], "die Updates von linux-image-9.9.9-probe und libc6 wirken erst danach", "damit die Updates von linux-image-9.9.9-probe und libc6 wirken",
+         "the updates of linux-image-9.9.9-probe and libc6 only take effect after it", "so the updates of linux-image-9.9.9-probe and libc6 take effect"),
+        (["linux-image-9.9.9-probe", "libc6", "dbus"], "die Updates von linux-image-9.9.9-probe, libc6 und 1 weiteren Paket wirken erst danach",
+         "damit die Updates von linux-image-9.9.9-probe, libc6 und 1 weiteren Paket wirken",
+         "the updates of linux-image-9.9.9-probe, libc6 and 1 more package only take effect after it", "so the updates of linux-image-9.9.9-probe, libc6 and 1 more package take effect"),
+        (["linux-image-9.9.9-probe", "libc6", "dbus", "systemd"], "die Updates von linux-image-9.9.9-probe, libc6 und 2 weiteren Paketen wirken erst danach",
+         "damit die Updates von linux-image-9.9.9-probe, libc6 und 2 weiteren Paketen wirken",
+         "the updates of linux-image-9.9.9-probe, libc6 and 2 more packages only take effect after it", "so the updates of linux-image-9.9.9-probe, libc6 and 2 more packages take effect")):
+    for mit_seit in (True, False):
+        mit_grund = json.loads(json.dumps(beispiel))
+        mit_grund["zustand"]["neustart_pakete"] = pakete_
+        if not mit_seit:
+            del mit_grund["zustand"]["neustart_seit_utc"]
+        for sp, sl_, mz_, nr_, seit_wort in (("de", sl_de, mz_de, "Neustart der Maschine nötig: ", "seit"), ("en", sl_en, mz_en, "Machine restart required: ", "since")):
+            with sprache.gilt(sp):
+                assert f"{nr_}{sl_}." in web.server_lage(mit_grund)[0], (sl_, web.server_lage(mit_grund)[0])
+                zeit_ = web.fmt.zeitpunkt(datetime(2026, 12, 10, 5, 25, tzinfo=timezone.utc).astimezone(web.TZ), mit_jahr=False)   # neustart_seit_utc des Beispiels
+                wert_ = f"{seit_wort} {zeit_}, {mz_}" if mit_seit else mz_
+                h_ = web.server_html(mit_grund, jetzt)
+                assert f'<span class="glut">{web.t("mz.noetig")}</span>, {web.html.escape(wert_)}</span>' in h_, (wert_, h_[h_.index("glut\">" + web.t("mz.noetig")) - 80:][:300])
+                assert (seit_wort + " ") not in web.server_lage(mit_grund)[0]
+for sp, sl_, mz_ in (("de", "Neustart der Maschine nötig, Grund nicht gemeldet.", '<span class="glut">nötig</span>, Grund nicht gemeldet</span>'),
+                     ("en", "Machine restart required, reason not reported.", '<span class="glut">required</span>, reason not reported</span>')):
+    ohne_ = json.loads(json.dumps(beispiel))
+    ohne_["zustand"]["neustart_pakete"] = []   # ohne Paketliste auch kein «seit», obwohl neustart_seit_utc da ist
+    with sprache.gilt(sp):
+        assert sl_ in web.server_lage(ohne_)[0] and mz_ in web.server_html(ohne_, jetzt), sp
 
 # 2b: ohne Abweichungen der Normalsatz, ohne Warnfarbe; mit gestopptem Container und gescheitertem Lauf zuerst die Abweichung
 beispiel["zustand"]["neustart_noetig"] = False
@@ -2758,12 +2783,12 @@ en_sv["zustand"]["neustart_noetig"] = True
 en_sv["zustand"]["neustart_pakete"] = ["linux-image-9.9.9-probe", "libc6", "dbus"]
 en_sv["firewall"]["tabellen"] = {"nat": {"IPv4": True, "IPv6": False}, "raw": {"IPv4": True, "IPv6": True}}
 with sprache.gilt("en"):
-    assert "Restart required, linux-image-9.9.9-probe, libc6 and 1 more." in web.server_lage(en_sv)[0], web.server_lage(en_sv)[0]
+    assert "Machine restart required: the updates of linux-image-9.9.9-probe, libc6 and 1 more package only take effect after it." in web.server_lage(en_sv)[0], web.server_lage(en_sv)[0]
     h_en = web.server_html(en_sv, datetime.now(timezone.utc))
-    assert '<span class="glut">required</span>, linux-image-9.9.9-probe, libc6 and 1 more</span>' in h_en
+    assert '<span class="glut">required</span>, since ' in h_en and ', so the updates of linux-image-9.9.9-probe, libc6 and 1 more package take effect</span>' in h_en
     assert '>raw</span><span>same</span>' in h_en and '>nat</span><span><span class="glut">differs, IPv6</span>' in h_en
     assert "Firewall IPv6: nat differs from the saved rules" in web.server_lage(en_sv)[0]
-    assert web.neustart_grund({}) == "reason not reported" and web.neustart_grund({"neustart_pakete": ["a", "b"]}) == "a and b"
+    assert web.neustart_grund({}) is None and web.neustart_grund({"neustart_pakete": ["a", "b"]}) == ("the updates of a and b", True)
 alt_zust = json.loads(json.dumps(en_sv)); alt_zust["erhoben_utc"] = web.iso_utc(datetime.now(timezone.utc) - timedelta(minutes=30))
 erfasst, echt_block = [], web.block
 def mit_erfassung(name, fn, *a):

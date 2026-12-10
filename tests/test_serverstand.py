@@ -200,6 +200,17 @@ try:
 finally:
     ss.NEUSTART_PAKETE = echt_pk
 
+# Seit wann der Neustart aussteht (2.10.0): Änderungszeit des Markers als UTC-ISO wie boot_utc; ohne Marker None.
+mk = os.path.join(tempfile.mkdtemp(), "reboot-required")
+echt_mk, ss.NEUSTART_MARKER = ss.NEUSTART_MARKER, mk
+try:
+    assert ss.neustart_seit() is None, "ohne Marker kein Zeitpunkt"
+    open(mk, "w").write("*** System restart required ***\n")
+    os.utime(mk, (1796191500, 1796191500))   # 2026-12-02T06:05:00Z
+    assert ss.neustart_seit() == "2026-12-02T06:05:00Z", ss.neustart_seit()
+finally:
+    ss.NEUSTART_MARKER = echt_mk
+
 # nat und raw (15.11.2026): je Tabelle und Familie verglichen, ohne die Zeilen, die Docker und tailscaled selbst schreiben. Künstliche Sätze
 # nach der Form auf dem VPS: Docker ordnet DNAT, MASQUERADE und raw-DROP nach jedem Start anders, tailscaled hängt seinen Sprung anders ein.
 GESP = """*nat
@@ -309,7 +320,7 @@ finally:
     ss.subprocess, ss.FAMILIEN = echt_sp, echt_fam
 
 print("ok: sieben INPUT- und vier DOCKER-USER-Regeln, tailscaleds Sprung zählt nicht, leere Kette bleibt messbar;"
-      " Neustart-Pakete aus reboot-required.pkgs; nat und raw je Familie ohne Docker- und tailscaled-Zeilen verglichen, Betreiberregeln bleiben;"
+      " Neustart-Pakete aus reboot-required.pkgs, Neustart seit Änderungszeit des Markers; nat und raw je Familie ohne Docker- und tailscaled-Zeilen verglichen, Betreiberregeln bleiben;"
       " server.json atomar über das Zielverzeichnis getauscht, Ringpuffer ersatzlos zurückgebaut; Firewall-Familie und Timer-Unit"
       " getrennt gemessen; ufw-, nftables- und Rootless-Host ohne falschen Firewall-Befund; Deploy-Messfehler behält den letzten Stand")
 

@@ -1558,9 +1558,18 @@ def firewall_befunde(fw):
 
 def neustart_grund(z):
     """Welche Pakete den Neustart verlangen (neustart_pakete aus /var/run/reboot-required.pkgs): bis zwei mit Namen, ab drei die ersten zwei
-    und die Zahl der übrigen; ohne Datei «Grund nicht gemeldet»."""
+    und die Zahl der übrigen, dazu ob es mehrere sind (Verb im Satz); None ohne Datei, dann steht «Grund nicht gemeldet»."""
     p = z.get("neustart_pakete")
-    return t("nr.pakete", p[:2], len(p) - 2) if p else t("nr.nicht_gemeldet")
+    return (t("nr.pakete", p[:2], len(p) - 2), len(p) > 1) if p else None
+
+
+def neustart_wert(z):
+    """Wert der Zeile Neustart im Kasten Updates: «nötig» in Warnfarbe, seit wann (neustart_seit_utc, fehlt in alter server.json) und wofür."""
+    gr, seit = neustart_grund(z), z.get("neustart_seit_utc")
+    if not gr:
+        return f'<span class="glut">{t("mz.noetig")}</span>, {t("nr.nicht_gemeldet")}'
+    zeit = [t("mz.neustart_seit", fmt.zeitpunkt(datetime.fromisoformat(seit.replace("Z", "+00:00")).astimezone(TZ), mit_jahr=False))] if seit else []
+    return f'<span class="glut">{t("mz.noetig")}</span>, ' + html.escape(", ".join(zeit + [t("mz.neustart_damit", *gr)]))
 
 
 def gedeckt(zustand, quelle):
@@ -1650,7 +1659,8 @@ def server_lage(s):
             gescheitert = True
     ab += firewall_befunde(s.get("firewall"))
     if s["zustand"].get("neustart_noetig"):
-        ab.append(t("sl.neustart_noetig", neustart_grund(s["zustand"])))
+        gr = neustart_grund(s["zustand"])
+        ab.append(t("sl.neustart_noetig", *gr) if gr else t("sl.neustart_ohne_grund"))
     n = len(alle)
     laufen = sum(1 for d in s["dienste"] if all(c["status"] == "running" for c in d["container"]))
     rest = []
@@ -2017,7 +2027,7 @@ def fuss_updates(s):
     for q, n in sorted((z.get("pakete_quellen") or {}).items()):
         upd += mz(html.escape(kanal(q)), t("mz.quelle", n, gedeckt(z, q)))
     neustart = z.get("neustart_noetig")
-    return upd + (mz(t("mz.neustart"), f'<span class="glut">{t("mz.noetig")}</span>, {html.escape(neustart_grund(z))}' if neustart else t("mz.nicht_noetig") if neustart is False
+    return upd + (mz(t("mz.neustart"), neustart_wert(z) if neustart else t("mz.nicht_noetig") if neustart is False
                      else nicht_gemessen(s, "neustart"))
                   + mz(t("mz.sicherheit"), t("mz.automatisch", z["unattended_upgrades"]) if z.get("unattended_upgrades") is not None
                        else nicht_gemessen(s, "automatik")))

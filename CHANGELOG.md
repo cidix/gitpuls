@@ -6,6 +6,16 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-10
+
+### Added
+
+- `tools/server-stand` writes `neustart_seit_utc` in `zustand`: the modification time of `/var/run/reboot-required` in UTC, in the same form as `boot_utc`, and `null` without the marker.
+
+### Changed
+
+- The server zone says why the machine needs a restart. The summary sentence reads "Machine restart required: the update of dbus only takes effect after it" instead of "Restart required, dbus"; with two packages "the updates of X and Y", from three on "the updates of X, Y and N more packages". In the Updates card the Restart row reads "required, since <time>, so the update of dbus takes effect". With a `server.json` written before this version the time is left out. Without a package list both still say "reason not reported".
+
 ## [2.9.7] - 2026-12-05
 
 ### Changed
@@ -331,7 +341,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.9.7...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/cidix/gitpuls/compare/v2.9.7...v2.10.0
 [2.9.7]: https://github.com/cidix/gitpuls/compare/v2.9.6...v2.9.7
 [2.9.6]: https://github.com/cidix/gitpuls/compare/v2.9.5...v2.9.6
 [2.9.5]: https://github.com/cidix/gitpuls/compare/v2.9.4...v2.9.5

@@ -484,6 +484,11 @@ def neustart():
     raise Ungemessen(f"kein Mechanismus für {NEUSTART_MARKER} ({', '.join(NEUSTART_MECHANISMUS)} fehlen)")
 
 
+def neustart_seit():
+    """Seit wann der Neustart aussteht: Änderungszeit von NEUSTART_MARKER als UTC-ISO wie boot_utc; None ohne Marker."""
+    return iso(datetime.fromtimestamp(os.path.getmtime(NEUSTART_MARKER), timezone.utc)) if os.path.exists(NEUSTART_MARKER) else None
+
+
 def neustart_pakete():
     """Die Pakete aus NEUSTART_PAKETE in der Reihenfolge der Datei, ohne Doppel; None, wenn die Datei fehlt (Grund nicht gemeldet)."""
     if not os.path.exists(NEUSTART_PAKETE):
@@ -575,6 +580,7 @@ def messen():
                     "pakete_upgradebar": sum(quellen.values()) if quellen is not None else None, "pakete_quellen": quellen or {}, "quellen_auto": auto,
                     "neustart_noetig": messung("neustart", neustart),
                     "neustart_pakete": messung("neustart_pakete", neustart_pakete),
+                    "neustart_seit_utc": messung("neustart_seit", neustart_seit),
                     "unattended_upgrades": messung("automatik", automatik)},
         "installiert": {"docker": docker[0] if docker else None, "containerd": teile.get("containerd", "").lstrip("v") or None,
                         "compose": (messung("compose", lauf, "docker", "compose", "version", "--short") or "").strip() or None,
