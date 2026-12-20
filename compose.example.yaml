@@ -8,7 +8,7 @@ services:
   gitpuls:
     # Das öffentliche Image; gibt es den Tag nicht, baut Compose aus dem Quelltext (build). Eine eigene Fassung setzt GITPULS_TAG auf
     # ihren Commit und baut mit docker compose build.
-    image: ghcr.io/cidix/gitpuls:${GITPULS_TAG:-2.10.0}
+    image: ghcr.io/cidix/gitpuls:${GITPULS_TAG:-2.11.0}
     build: .
     restart: unless-stopped
     # Die Vorsilbe 127.0.0.1: IST die Sicherheitsgrenze (Docker publiziert an
@@ -37,7 +37,7 @@ services:
       GITPULS_DB: /data/gitpuls.db
       # Rückfall für die Fusszeile (26.09.2026, seit v1.0.2): ein Release-Bild zeigt seine eigene Version (GITPULS_VERSION im Bild), ein Bau aus dem
       # Checkout ohne Build-Argument diesen Tag; dieselbe Vorgabe wie beim Bild oben (Befund 73).
-      GITPULS_TAG: ${GITPULS_TAG:-2.10.0}
+      GITPULS_TAG: ${GITPULS_TAG:-2.11.0}
       # WO DER PAT LIEGT — der PFAD, nicht der Wert. Bis zum 08.09.2026 stand
       # hier ein env_file, und damit lag GITHUB_TOKEN im Klartext in
       # `docker inspect` und /proc/1/environ: der offene rote Punkt aus dem

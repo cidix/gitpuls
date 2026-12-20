@@ -4,7 +4,32 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.11.0] - 2026-12-21
+
+### Changed
+
+- Database migration to `user_version` 3, run by the first collector run after the upgrade inside one transaction. Commit times stored with an offset (for example `2026-12-14T00:30:00+02:00`) are converted to UTC with `Z`, and the correction of the line counts of commits whose file details were not available runs once more on existing databases.
+- Network errors, a 401 and the GitHub rate limit end a collector run with exit 1, also in the token and release measurements and in the check for deleted repositories. Before, these runs went on and ended with exit 0. An error that concerns only one repository still affects only that repository.
+- Each entry of `deploy.json` carries `repo` and `branch`. The dashboard takes the branch of a service from there (project row, action list, header, summary sentence and server zone) and shows a deploy state only for an entry of the same repository; an entry of another repository is "not measured". The demo data writes the state of gitpuls the same way.
+- "Upgrade and backup" in the README: a full collector run rebuilds only what GitHub still has, not the commits of deleted repositories, the run history or the JSON files in the volume. The README gives the commands to back up and restore the whole volume.
+- The start of a run is the moment the collector holds the write lock, not the click on the refresh button. Run marker, run history and fetch state use it, and the fetch state never goes backwards. A run that ends replaces the run marker only if it started no earlier than the run the marker names.
+- A commit without a valid author date no longer stops the import of its repository. The repository is a partial success and shows "x of y commits read" until the commit can be read.
+- "Since the start" in the history card counts in days, weeks or months depending on its length.
+- The token file is made readable for the container with `chgrp 10001` and mode `0640`; mode `0644` is no longer suggested. `GITHUB_TOKEN` from the environment wins over the file.
+- `compose.example.yaml` passes `GITPULS_DEMO` and `GITPULS_BIND` through, and `GITPULS_TAG` has the same default for the image and the footer.
+- Without `server.json` the server zone shows a hint that there is no server state yet instead of its cards.
+
+### Fixed
+
+- An error in one repository or commit (missing `pushed_at` or `language`, a branch head or author in an unexpected form, a branch name that is not text, an answer without valid JSON, a duplicate entry across pages) affects only that repository and no longer stops the whole run.
+- Paging: a full page without a `next` link is not taken as the last one, an import from `since` pages from a fixed anchor, and an interrupted first import continues from its page; the repository is a partial success and the action list names that page.
+- The `Authorization` header follows a redirect only to `api.github.com` over HTTPS.
+- Every number block of the page renders on its own; a broken repository drops out alone and is listed as an error row. All blocks of one answer read in one read transaction, and `deploy.json` and `server.json` are read once per answer.
+- Time windows are computed in UTC; in the second 02:00 hour of the change from summer time every window ended one hour early. Merges and commits in the future are counted nowhere.
+- Data from `server.json`, `deploy.json` and GitHub is escaped everywhere; links from data are built only with `http` or `https`, and a link without a scheme stays a link.
+- The refresh button: an older status answer never draws over a newer one, an unreadable run marker is "not measured" instead of ready, and without a readable modification time there is no start lock.
+- `tools/server-stand` measures every container and timer on its own, takes only known `systemctl` states as a measurement and never reports the firewall as equal when a family was not measured. `tools/deploy-stand.sh` checks `chmod` and `mv`, keeps an old state only for the same repository and rejects service names and fields with control characters.
+- The target branch named for services behind comes only from services without a newer version.
 
 ## [2.10.0] - 2026-12-10
 
@@ -341,7 +366,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/cidix/gitpuls/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/cidix/gitpuls/compare/v2.9.7...v2.10.0
 [2.9.7]: https://github.com/cidix/gitpuls/compare/v2.9.6...v2.9.7
 [2.9.6]: https://github.com/cidix/gitpuls/compare/v2.9.5...v2.9.6
