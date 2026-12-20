@@ -963,6 +963,147 @@ def ba33():
     assert "Authorization" in req.unredirected_hdrs and "Authorization" not in req.headers, (req.headers, req.unredirected_hdrs)
 
 
+
+# Klasse B: Listen, Seiten und Entdoppeln.
+
+@pruefung("ba07", "Bestandsaudit 7: Warnungen und Zweige über Seitengrenzen nach Schlüssel entdoppelt und feldweise zusammengeführt")
+def ba07():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))], "zweige": ["wip"]}}
+    w1 = {"number": 1, "security_advisory": {"severity": "high", "summary": None}, "dependency": {"package": {"name": "p"}, "scope": "runtime"}}
+    w1b = {"number": 1, "security_advisory": {"severity": "high", "summary": "zweite Seite"}, "dependency": {"package": {"name": "p"}, "scope": "runtime"}}
+    def holen(pfad, a):
+        if "/dependabot/" in pfad:
+            return ([w1], {"Link": '<https://api.github.com/x?after=2>; rel="next"'}) if not holen.zweite else ([w1b], {})
+        return a
+    holen.zweite = False
+    from app import github
+    echt = github.holen
+    def holen_(pfad, params=None, leer_bei_409=False):
+        holen.zweite = bool((params or {}).get("after"))
+        return holen(pfad, echt(pfad, params, leer_bei_409))
+    doppelt = lambda pfad, aus: [{**z, "commit": {"sha": "kwip"}} for z in aus + aus] if pfad.endswith("/branches") else aus
+    alt = github.alle_seiten, github.holen
+    github.alle_seiten, github.holen = ba_welt(welt, liste=doppelt)
+    echt = github.holen
+    github.holen = holen_
+    from app import sammler
+    try:
+        sammler.main()
+    finally:
+        github.alle_seiten, github.holen = alt
+    with db.verbinden() as c:
+        w = c.execute("SELECT nummer, summary FROM warnungen").fetchall()
+        z = c.execute("SELECT name FROM zweige").fetchall()
+        n = c.execute("SELECT warnungen FROM pruefungen").fetchone()[0]
+    assert [tuple(x) for x in w] == [(1, "zweite Seite")] and n == 1 and [x[0] for x in z] == ["wip"], (w, n, z)
+
+
+@pruefung("ba31", "Bestandsaudit 31: die Repo-Liste nach ID entdoppelt, die Umbenennung idempotent, sie löscht nie eine eben verschobene Zeile")
+def ba31():
+    db, _ = umgebung()
+    from app import sammler
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/alt")
+        c.execute("UPDATE repos SET id = 1, abgerufen_utc = '2026-12-01T00:00:00Z' WHERE repo = 'o/alt'")
+        c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen) VALUES ('o/alt', 'ok', 'ok', '2026-12-01T00:00:00Z')")
+        sammler.umziehen(c, [("o/alt", "o/neu"), ("o/alt", "o/neu")])
+        repos = [tuple(r) for r in c.execute("SELECT repo, abgerufen_utc FROM repos")]
+        pruef = [r[0] for r in c.execute("SELECT repo FROM pruefungen")]
+    assert repos == [("o/neu", "2026-12-01T00:00:00Z")] and pruef == ["o/neu"], (repos, pruef)
+    gelesen = [{"id": 1, "full_name": "o/neu"}, {"id": 2, "full_name": "o/b"}, {"id": 1, "full_name": "o/neu", "language": "Go"}]
+    assert sammler.entdoppeln(gelesen, "id") == [{"id": 1, "full_name": "o/neu", "language": "Go"}, {"id": 2, "full_name": "o/b"}]
+
+
+@pruefung("ba08", "Bestandsaudit 8: Folgeseiten eines Abrufs ab since stehen auf dem Anker der ersten Seite, nie auf einer verschobenen Liste")
+def ba08():
+    db, _ = umgebung()
+    from app import github, sammler
+    jetzt = datetime.now(timezone.utc)
+    commits = [(f"c{i:03d}", iso(jetzt - timedelta(minutes=i + 1))) for i in range(150)]
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("UPDATE repos SET id = 1, abgerufen_utc = ?, abruf_branch = 'main' WHERE repo = 'o/a'", (iso(jetzt - timedelta(days=1)),))
+    _, hol = welt_fakes({"o/a": {"id": 1, "branch": "main", "commits": commits}}, [])
+    def holen(pfad, params=None, leer_bei_409=False):
+        params = params or {}
+        if pfad == "user/repos":
+            return [{"full_name": "o/a", "id": 1, "archived": False, "pushed_at": iso(jetzt), "default_branch": "main", "language": "Python",
+                     "html_url": "https://github.com/o/a"}], {}
+        if pfad.endswith("/branches"):
+            return [], {}
+        if pfad == "repos/o/a/commits":
+            seite = params.get("page", 1)
+            # zwischen Seite 1 und 2 verschwinden die fünf neuesten Commits (Force-Push): eine Liste ohne Anker rückt nach vorn
+            cs = commits[5:] if seite > 1 and not params.get("sha") else commits
+            if params.get("sha"):
+                shas = [x for x, _ in cs]
+                if params["sha"] not in shas:
+                    raise nicht_da(pfad)
+                cs = cs[shas.index(params["sha"]):]
+            cs = [x for x in cs if x[1] >= params.get("since", "")]
+            teil = cs[(seite - 1) * 100:seite * 100]
+            weiter = {"Link": '<https://api.github.com/x>; rel="next"'} if seite * 100 < len(cs) else {}
+            return [{"sha": x, "commit": {"author": {"date": d, "email": "dev@example.org"}, "message": "x"}, "author": None, "parents": [{}]}
+                    for x, d in teil], weiter
+        return hol(pfad, params, leer_bei_409)
+    alt = github.holen
+    github.holen = holen
+    try:
+        sammler.main()
+    finally:
+        github.holen = alt
+    with db.verbinden() as c:
+        n = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+    assert n == 150, ("auf der verschobenen Folgeseite fehlten Commits", n)
+
+
+@pruefung("ba55", "Bestandsaudit 55: eine volle Seite ohne next ist nicht die letzte, geblättert wird bis zu einer kürzeren Seite")
+def ba55():
+    umgebung()
+    from app import github
+    seiten = {1: [{"n": i} for i in range(100)], 2: [{"n": i} for i in range(100, 103)]}
+    alt, github.holen = github.holen, lambda pfad, params=None, leer_bei_409=False: (seiten.get(params["page"], []), {})
+    try:
+        n = len(list(github.alle_seiten("repos/o/a/commits", {"per_page": 100})))
+    finally:
+        github.holen = alt
+    assert n == 103, n
+
+
+@pruefung("ba09", "Bestandsaudit 9: ein unterbrochener Erstimport zählt das Repo als teilweise, die Seite nennt den offenen Import")
+def ba09():
+    db, web = umgebung()
+    from app import sammler
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [(f"c{i:03d}", iso(jetzt - timedelta(minutes=i + 1))) for i in range(150)]}}
+    sammler.IMPORT_ANTEIL = 0   # der Teil des Erstimports endet nach seiner ersten Seite
+    assert ba_lauf(welt) is None
+    with db.verbinden() as c:
+        teil = c.execute("SELECT teilweise FROM laeufe").fetchone()[0]
+        fehler = c.execute("SELECT fehler FROM repos").fetchone()[0]
+    assert teil == 1 and fehler and "Erstimport" in fehler, (teil, fehler)
+    h = web.seite()
+    assert "Teilerfolg" in h and "Erstimport" in h[h.index('id="handlung"'):], h[h.index('id="handlung"'):][:600]
+
+
+@pruefung("ba14", "Bestandsaudit 14: Adressen und Repo-Namen gehen auf beiden Seiten durch dieselbe Normalisierung, auch deploy.json gegen GitHub")
+def ba14():
+    db, web = umgebung(GITPULS_ADRESSEN=" Dev@Example.ORG ")
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        commit(c, "a1", "o/a", jetzt - timedelta(minutes=5), adresse="dev@EXAMPLE.org ")
+    with db.verbinden() as c:
+        assert len(web.fenster_commits(c, web.tag0(jetzt.date()), jetzt)) == 1, "Adresse in anderer Schreibung zählt"
+    web.DEPLOY.write_text(json.dumps({"dienst": {"repo": "O/A", "tag": "abc1234", "origin_main": "def5678", "branch": "main", "hinter": 2, "bildrelevant": 2,
+                                                 "commits": [], "gemessen": web.iso_utc()}}))
+    with db.verbinden() as c:
+        k = web.projekte(c, jetzt.date(), jetzt)[0]
+    assert k["server_befund"], ("deploy.json nennt das Repo in anderer Schreibung", k["server"])
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         PRUEFUNGEN[sys.argv[1]][1]()

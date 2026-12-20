@@ -151,12 +151,18 @@ def objekt(pfad, params=None, **felder):
     return daten, kopf
 
 
+def weiter(kopf, daten, per_page):
+    """Gibt es eine nächste Seite? rel="next" sagt ja, eine volle Seite ohne next auch (Bestandsaudit 20.12.2026, Befund 55): geblättert wird
+    bis zu einer kürzeren Seite. Eine leere Seite ist immer die letzte."""
+    return bool(daten) and ('rel="next"' in (kopf.get("Link") or "") or bool(per_page) and len(daten) >= per_page)
+
+
 def alle_seiten(pfad, params, leer_bei_409=False):
     """Folgt dem Link-Header. per_page setzt der Aufrufer, params["page"] die erste Seite (Vorgabe 1, Fortsetzung des Erstimports)."""
     seite = params.get("page", 1)
     while True:
         daten, kopf = liste(pfad, {**params, "page": seite}, leer_bei_409)
         yield from daten
-        if 'rel="next"' not in (kopf.get("Link") or ""):
+        if not weiter(kopf, daten, params.get("per_page")):
             return
         seite += 1

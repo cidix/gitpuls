@@ -192,6 +192,12 @@ def betreff(nachricht):
     return erste if len(erste) <= BETREFF_MAX else erste[:BETREFF_MAX - 1] + "…"
 
 
+def norm(text):
+    """Adressen und Repo-Namen für jeden Vergleich (Bestandsaudit 20.12.2026, Befund 14): ohne Rand, Gross- und Kleinschreibung gefaltet. Dieselbe
+    Funktion auf beiden Seiten, in Python und als SQL-Funktion norm(): «Dev@Example.org » ist dieselbe Adresse wie «dev@example.org»."""
+    return text.strip().casefold() if isinstance(text, str) else text
+
+
 def verbinden(schreibend=False):
     if schreibend:
         DB.parent.mkdir(parents=True, exist_ok=True)
@@ -229,5 +235,6 @@ def verbinden(schreibend=False):
     else:
         c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     c.create_function("zaehlt", 3, zaehlt, deterministic=True)
+    c.create_function("norm", 1, norm, deterministic=True)
     c.row_factory = sqlite3.Row
     return c

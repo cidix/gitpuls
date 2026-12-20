@@ -54,6 +54,22 @@ def laufzeile(c, start, neu, teilweise=0):
 NAMENSTABELLEN = ("commits", "zweige", "repos", "pruefungen", "warnungen")
 
 
+def _zusammen(a, b):
+    """b über a, Feld für Feld: ein Feld von b ersetzt das von a nur, wenn es einen Wert trägt; Objekte werden ebenso zusammengeführt."""
+    return {**a, **{k: _zusammen(a[k], v) if isinstance(a.get(k), dict) and isinstance(v, dict) else v for k, v in b.items() if v is not None}}
+
+
+def entdoppeln(eintraege, schluessel):
+    """Die Einträge einer Liste über Seitengrenzen je `schluessel` einmal, feldweise zusammengeführt, in der Reihenfolge des ersten Auftretens
+    (Bestandsaudit 20.12.2026, Befunde 7 und 31). Rückt eine Liste zwischen zwei Seiten, steht ein Eintrag zweimal da; vorher brach das
+    zweite Einfügen in warnungen oder zweige den ganzen Lauf mit IntegrityError ab."""
+    aus = {}
+    for e in eintraege:
+        k = e.get(schluessel)
+        aus[k] = _zusammen(aus[k], e) if k in aus else e
+    return list(aus.values())
+
+
 def umbenennen(c, alt, neu):
     umziehen(c, [(alt, neu)])
 
@@ -63,15 +79,19 @@ def umziehen(c, paare):
     ziehen mit (seit 10.10.2026, Audit S3, auch die zwei letzten). Erst wandert jedes alte Repo auf einen Zwischennamen, dann auf den neuen
     (Codex-Audit 11.10.2026, Befund 2): bei getauschten Namen ging die Historie sonst Schritt für Schritt auf denselben Namen, und zwei
     gleichnamige Zweige scheiterten an UNIQUE(repo, name). Eine Zeile unter dem neuen Namen ohne Historie (aus einem Lauf vor dieser
-    Erkennung) räumt der Umzug weg."""
+    Erkennung) räumt der Umzug weg. Idempotent (Bestandsaudit 20.12.2026, Befund 31): ein doppeltes Paar zählt einmal, und ein Ziel, auf das
+    dieser Umzug schon verschoben hat, wird nie mehr geleert; vorher löschte das zweite gleiche Paar die eben verschobenen Zeilen."""
+    paare = [(alt, neu) for alt, neu in dict.fromkeys(paare) if alt != neu]
+    verschoben = set()
     for alt, _ in paare:
         for tabelle in NAMENSTABELLEN:
             c.execute(f"UPDATE {tabelle} SET repo = ? WHERE repo = ?", ("\0umzug\0" + alt, alt))
     for alt, neu in paare:
         zwischen = "\0umzug\0" + alt
         n = c.execute("SELECT COUNT(*) FROM commits WHERE repo = ?", (zwischen,)).fetchone()[0]
-        for tabelle in ("zweige", "repos", "pruefungen", "warnungen"):
+        for tabelle in ("zweige", "repos", "pruefungen", "warnungen") if neu not in verschoben else ():
             c.execute(f"DELETE FROM {tabelle} WHERE repo = ?", (neu,))
+        verschoben.add(neu)
         for tabelle in NAMENSTABELLEN:
             c.execute(f"UPDATE {tabelle} SET repo = ? WHERE repo = ?", (neu, zwischen))
         print(f"umbenannt: {alt} -> {neu}, {n} Commits mitgenommen")
@@ -108,7 +128,7 @@ def warnungen_von(fn):
         aus += j
         weiter = re.search(r'[?&]after=([^&>]+)[^>]*>;\s*rel="next"', kopf.get("Link") or "")
         if not weiter:
-            return aus
+            return entdoppeln(aus, "number")   # Befund 7: eine Warnung, die auf zwei Seiten steht, zählt einmal
         params = {**params, "after": unquote(weiter.group(1))}   # der Link trägt ihn kodiert, holen() kodiert ihn wieder (Audit S5)
 
 
@@ -205,7 +225,7 @@ def dateien_eines(repo, sha):
             if not f["filename"] or f["additions"] < 0 or f["deletions"] < 0:
                 return None   # Befund 61: ein leerer Pfad oder eine negative Zahl ist kein Messwert, das Detail ist nicht verfügbar
             aus.append((f["filename"], f["additions"], f["deletions"]))
-        if 'rel="next"' not in (kopf.get("Link") or ""):
+        if not github.weiter(kopf, j["files"], 100):   # Befund 55: eine volle Seite ohne next ist nicht die letzte
             return aus, eltern
         seite += 1
 
@@ -411,7 +431,8 @@ def werk(c, alles, ende=None):
     merken(start=start, phase="holt Repos", fertig=None, exit=None, fehler=None, neu=None)
     token_messen()
     fassung_messen()
-    gelesen = list(github.alle_seiten("user/repos", {"affiliation": "owner", "per_page": 100}))
+    # Befund 31: ein Repo, das auf zwei Seiten steht, zählt einmal, nach seiner GitHub-ID
+    gelesen = entdoppeln(list(github.alle_seiten("user/repos", {"affiliation": "owner", "per_page": 100})), "id")
     # Typprüfung der Repo-Liste (Codex-Audit 11.10.2026): ein Eintrag ohne Name, ID oder Default-Branch ist eine gescheiterte Abfrage des Laufs,
     # nie ein Repo weniger; ohne das hätte die Karenz ein solches Repo still ausgeblendet.
     for r in gelesen:
@@ -519,6 +540,7 @@ def werk(c, alles, ende=None):
         # bei Seite 1; die schon geholten Commits sind über den sha idempotent. Vorher setzte er bei der alten Seitenzahl in einer anderen
         # Liste fort und übersprang Commits dauerhaft.
         erste, fortsetzen = 1, seit is None and not alles and br_alt == r["default_branch"] and seite_alt and istart and kopf and iid == r["id"]
+        kopf = None if seit else kopf   # ein Abruf ab since setzt seinen Anker selbst (Befund 8)
         try:
             fortsetzen = fortsetzen and kopf_da(fn, kopf)
         except github.GitHubFehler as e:   # wie ein Fehler beim Holen der Commits: global beendet den Lauf, sonst ist nur dieses Repo übersprungen
@@ -539,16 +561,20 @@ def werk(c, alles, ende=None):
         # Commit, den ein zweites Repo auf seinem Default-Branch trägt, und ein Abbruch mitten im Wechsel liess einen gemischten Bestand.
         puffer, n, abgerufen, seite, fertig, auf_seite, luecke = [], 0, 0, erste, True, 0, 0
         try:
-            # Ein neuer Import holt Seite 1 ohne sha und hält ihren ersten Commit als Kopf fest; danach blättert er mit sha=Kopf weiter.
+            # Seite 1 kommt ohne sha, ihr erster Commit ist der Anker; danach blättert jeder Abruf mit sha=Anker weiter, ein Erstimport wie ein
+            # Abruf ab since (Bestandsaudit 20.12.2026, Befund 8: vorher blätterte der Abruf ab since ohne Anker, und rückte die Liste zwischen zwei
+            # Seiten nach vorn, fehlten Commits still). Ist der Anker nicht mehr abrufbar, antwortet GitHub mit 422: das Repo ist teilweise
+            # gelesen, sein Abrufstand bleibt.
             weiter = True
             while weiter:
-                weiter, gepinnt = False, bool(seit or kopf)
-                params = {"per_page": PRO_SEITE, "page": seite} | ({"since": seit} if seit else {}) | ({"sha": kopf} if not seit and kopf else {})
+                weiter, gepinnt = False, bool(kopf)
+                params = {"per_page": PRO_SEITE, "page": seite} | ({"since": seit} if seit else {}) | ({"sha": kopf} if kopf else {})
                 for x in github.alle_seiten(f"repos/{fn}/commits", params, leer_bei_409=True):
                     zeile = commit_zeile(fn, x)
-                    if not seit and not kopf:
+                    if not kopf:
                         kopf = x["sha"]
-                        c.execute("UPDATE repos SET import_kopf = ? WHERE repo = ?", (kopf, fn))
+                        if not seit:
+                            c.execute("UPDATE repos SET import_kopf = ? WHERE repo = ?", (kopf, fn))
                     # Die Seite zählt jeden Eintrag, auch einen übersprungenen Commit (Befund 4): sonst verrutschte die Seitenzählung.
                     auf_seite += 1
                     if zeile:
@@ -586,6 +612,10 @@ def werk(c, alles, ende=None):
             c.commit()
             continue
         if not fertig:
+            # Befund 9: ein offener Erstimport ist ein Teilerfolg des Laufs, das Repo steht mit dem offenen Import im Handlungsbedarf.
+            behalten.add(fn)
+            repo_fehler(c, fn, github.nicht_gemessen(f"repos/{fn}/commits", f"Erstimport offen, weiter ab Seite {seite}"), start)
+            c.commit()
             print(f"{fn}: {abgerufen} abgerufen, {n} neu, Erstimport bis Seite {seite - 1}, der nächste Lauf setzt bei Seite {seite} fort")
             continue
         c.execute("UPDATE repos SET abgerufen_utc = ?, abruf_branch = ?, import_seite = NULL, import_start = NULL, import_kopf = NULL, import_id = NULL WHERE repo = ?",
@@ -609,7 +639,7 @@ def werk(c, alles, ende=None):
         frist(f"beim Holen der Zweige von {r['full_name']}")
         try:
             zweige = []
-            for z in github.alle_seiten(f"repos/{r['full_name']}/branches", {"per_page": 100}):
+            for z in entdoppeln(list(github.alle_seiten(f"repos/{r['full_name']}/branches", {"per_page": 100})), "name"):   # Befund 7
                 sha = (z.get("commit") or {}).get("sha") if isinstance(z.get("commit"), dict) else None
                 if not isinstance(z.get("name"), str) or not isinstance(sha, str):
                     raise github.ungueltig(f"repos/{r['full_name']}/branches", "eine Liste von Zweigen mit name und commit.sha", z)

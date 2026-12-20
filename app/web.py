@@ -185,11 +185,12 @@ def zonenname():
 # Installation ohne gesetzte Variable sähe sonst eine leere Aktivitätsseite mit null Commits, null Serie und
 # null Wochenwerten — und das ist von einer echten jungen Datenlage nicht zu unterscheiden (Codex-Befund
 # 20.09.2026). Fehlt die Variable, bricht der Start laut ab, wie bei der Token-Datei.
-ADRESSEN = [a.strip() for a in os.environ.get("GITPULS_ADRESSEN", "").split(",") if a.strip()]
+ADRESSEN = [db.norm(a) for a in os.environ.get("GITPULS_ADRESSEN", "").split(",") if a.strip()]
 # Die gezählte Menge, EINE Bedingung für jede Abfrage der Seite: eigene Adressen, ohne Merge-Commits (25.09.2026). Ein Merge hat
 # mehr als einen Elternteil und bringt keine eigene Arbeit; ein Squash hat einen und zählt. Unbekannt (NULL, Altbestand vor dem
 # --alles-Lauf) zählt wie bisher. Kacheln, Aufteilung, «Zuletzt», Ring, Serie, Rückblick, Rekorde und Projektzeilen lesen alle hier.
-IN_ADRESSEN = f"autor_adresse IN ({','.join('?' * len(ADRESSEN))}) AND COALESCE(eltern, 1) <= 1"
+# Adressen gehen auf beiden Seiten durch db.norm (Bestandsaudit 20.12.2026, Befund 14).
+IN_ADRESSEN = f"norm(autor_adresse) IN ({','.join('?' * len(ADRESSEN))}) AND COALESCE(eltern, 1) <= 1"
 # Zustandswörter je Repo, Tage seit dem letzten eigenen Commit. Eine Stelle.
 SCHWELLEN = {"aktiv": 7, "ruht": 60}
 # Ein Zweig vor main wird erst zum Befund, wenn sein letzter Commit älter als diese Frist ist (Entscheid 26.09.2026): ein frisch
@@ -934,17 +935,17 @@ def projekte(c, heute, jetzt):
     je_repo = {}
     for name, e in sorted(deploy.items()):
         if isinstance(e, dict) and isinstance(e.get("repo"), str):
-            je_repo.setdefault(e["repo"], []).append((name, e))
+            je_repo.setdefault(db.norm(e["repo"]), []).append((name, e))   # Repo-Namen gegen GitHub über db.norm (Befund 14)
     # Repos mit Dienst auf dem Server (aus server.json und deploy.json): nur für sie ist ein fehlender Deploy-Stand eine Messlücke. Ist
     # server.json unlesbar, bleiben die Repos aus deploy.json, und die Lücke selbst steht im Handlungsbedarf (Befund 6).
     dienste = (server_daten() or {}).get("dienste")
-    dienst_repos = {d["repo"] for d in (dienste if isinstance(dienste, list) else ()) if isinstance(d, dict) and isinstance(d.get("repo"), str)} | set(je_repo)
+    dienst_repos = {db.norm(d["repo"]) for d in (dienste if isinstance(dienste, list) else ()) if isinstance(d, dict) and isinstance(d.get("repo"), str)} | set(je_repo)
     # Die Dienste je Repo nach Namen (02.12.2026): der Name ist der Schlüssel in deploy.json. Fehlt dort der Eintrag eines Dienstes, ist das
     # seine Messlücke, auch wenn ein anderer Dienst desselben Repos einen Eintrag hat (vorher nur, wenn das Repo gar keinen hatte).
     dienst_namen = {}
     for d in dienste if isinstance(dienste, list) else ():
         if isinstance(d, dict) and isinstance(d.get("repo"), str) and isinstance(d.get("name"), str):
-            dienst_namen.setdefault(d["repo"], []).append(d["name"])
+            dienst_namen.setdefault(db.norm(d["repo"]), []).append(d["name"])
     zweige = {}
     for z in c.execute("SELECT repo, name, ahead, behind, letzter_utc FROM zweige ORDER BY ahead DESC"):
         zweige.setdefault(z["repo"], []).append(z)
@@ -970,13 +971,14 @@ def projekte(c, heute, jetzt):
         else:
             zustand = f"liegt still, seit {tage_her} Tagen"
         befunde, kurz, messung = [], [], []
-        eintraege = je_repo.get(r["repo"], [])
+        rn = db.norm(r["repo"])
+        eintraege = je_repo.get(rn, [])
         # Messvertrag (03.10.2026): ein Eintrag mit «fehler» trägt den Stand der letzten gelungenen Messung, ohne «tag» gab es keine. Je Dienst
         # geprüft; bei mehreren Diensten eines Repos steht der Dienst vor dem Grund.
-        namen = list(dict.fromkeys(dienst_namen.get(r["repo"], []) + [n for n, _ in eintraege]))
-        if r["repo"] in dienst_repos and (deploy_fehler or not namen):
+        namen = list(dict.fromkeys(dienst_namen.get(rn, []) + [n for n, _ in eintraege]))
+        if rn in dienst_repos and (deploy_fehler or not namen):
             messung.append(("server", deploy_fehler or t("dn.nicht_gemessen"), None))
-        elif r["repo"] in dienst_repos:
+        elif rn in dienst_repos:
             for name in namen:
                 wer = f"{name}: " if len(namen) > 1 else ""
                 e = dict(eintraege).get(name)
