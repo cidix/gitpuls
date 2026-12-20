@@ -823,16 +823,28 @@ def ci_text(ci):
 STUFEN_RANG = {"critical": 0, "high": 1, "medium": 2, "low": 3}   # Sortierung der Warnungen, höchste zuerst
 
 
+def verweis(url, inhalt_html, vor="", rel="noopener", nach=""):
+    """Ein Link aus Daten in einem neuen Tab, nur mit http oder https (Bestandsaudit 20.12.2026, Befund 24): eine andere Adresse (javascript:,
+    data:, leer, ungültig) ergibt den Inhalt ohne Link. Eine Stelle für alle Links auf Dienste, Repos, Warnungen und Pull Requests;
+    `inhalt_html` ist schon escapet, `vor` und `nach` sind Attribute vor href und nach rel, je mit führendem Leerzeichen."""
+    try:
+        ok = isinstance(url, str) and urlparse(url).scheme in ("http", "https")
+    except ValueError:
+        ok = False
+    if not ok:
+        return f'<span{vor}{nach}>{inhalt_html}</span>'
+    return f'<a{vor} href="{html.escape(url)}" target="_blank" rel="{rel}"{nach}>{inhalt_html}</a>'
+
+
 def oeffnen_link(url, name):
     """Der Link «Öffnen» im Aufklappdetail von Dienst und Projekt (03.12.2026): nie ein Link im summary (axe nested-interactive),
     Name und Zeile bleiben Text; .oeffnen gibt ihm 24 px Trefferfläche, ohne dass sich etwas verschiebt."""
-    return f'<a class="oeffnen" href="{html.escape(url)}" target="_blank" rel="noopener noreferrer" translate="no">{html.escape(name)} ↗</a>'
+    return verweis(url, f"{html.escape(name)} ↗", ' class="oeffnen"', "noopener noreferrer", ' translate="no"')
 
 
 def gh_link(url, text, title=""):
     """Ein Link auf GitHub in einem neuen Tab, ohne Zugriff der Zielseite auf dieses Fenster (rel=noopener)."""
-    titel = f' title="{html.escape(title)}"' if title else ""
-    return f'<a href="{html.escape(url)}" target="_blank" rel="noopener"{titel}>{html.escape(text)}</a>'
+    return verweis(url, html.escape(text), nach=f' title="{html.escape(title)}"' if title else "")
 
 
 def paket_title(w):
@@ -882,9 +894,8 @@ def dependabot_update(repo_url, zweig, seit):
 def dependabot_wert(updates):
     """Die Updates eines Repos im Aufklappdetail: je Update Paket und Zielversion als Link, gedämpft das Alter. Der Block Handlungsbedarf
     setzt seit 03.10.2026 je Update eine eigene Zeile (update_eintrag in handlung_block)."""
-    return ", ".join(f'<a href="{html.escape(u["url"])}" target="_blank" rel="noopener">'
-                     + (html.escape(u["paket"]) if u["gruppe"] else f'<span translate="no">{html.escape(u["paket"])}</span>')
-                     + (f' {html.escape(u["version"])}' if u["version"] else "") + "</a>"
+    return ", ".join(verweis(u["url"], (html.escape(u["paket"]) if u["gruppe"] else f'<span translate="no">{html.escape(u["paket"])}</span>')
+                             + (f' {html.escape(u["version"])}' if u["version"] else ""))
                      + (f' <span class="hbrest">{html.escape(seit_text(u["seit"]))}</span>' if u["seit"] is not None else "")
                      for u in updates)
 
@@ -958,7 +969,7 @@ def deploy_lesen():
     return (deploy, None) if isinstance(deploy, dict) else ({}, t("dn.unlesbar"))
 
 
-def projekte(c, heute, jetzt):
+def projekte(c, heute, jetzt, kaputt=None):
     """Ein Eintrag je Repo: Zustand, Befunde, Chips, letzte fünf Betreffzeilen. Letzter Commit und Betreffzeilen enden bei jetzt,
     gleich wie die Kacheln (fenster_commits): ein Zukunftscommit machte tage_her negativ, das Alter «vor 1 Min.» und seinen Betreff
     zum jüngsten (Codex-Befund 13.09.2026)."""
@@ -992,116 +1003,122 @@ def projekte(c, heute, jetzt):
     # Eine Karte je Zeile in repos, die Zeile steht für die GitHub-ID (repos.id); der Name ist nur die Anschrift
     # und wird vom Sammler bei einer Umbenennung in allen Tabellen nachgezogen.
     for r in c.execute("SELECT repo, default_branch, sprache, pushed_at, id, html_url, fehler, fehler_utc FROM repos WHERE gesehen >= ? ORDER BY repo", (karenzgrenze(c),)):
-        letzter = c.execute(f"SELECT MAX(zeitstempel_utc) FROM commits WHERE repo = ? AND zeitstempel_utc < ? AND {IN_ADRESSEN}", (r["repo"], bis, *ADRESSEN)).fetchone()[0]
-        letzter_tag = datum(letzter) if letzter else None
-        tage_her = (heute - letzter_tag).days if letzter_tag else None
-        if tage_her is None:
-            zustand = "kein eigener Commit"
-        elif tage_her <= SCHWELLEN["aktiv"]:
-            zustand = "aktiv"
-        elif tage_her <= SCHWELLEN["ruht"]:
-            zustand = f"ruht seit {tage_her} Tagen"
-        else:
-            zustand = f"liegt still, seit {tage_her} Tagen"
-        befunde, kurz, messung = [], [], []
-        rn = db.norm(r["repo"])
-        eintraege = je_repo.get(rn, [])
-        # Messvertrag (03.10.2026): ein Eintrag mit «fehler» trägt den Stand der letzten gelungenen Messung, ohne «tag» gab es keine. Je Dienst
-        # geprüft; bei mehreren Diensten eines Repos steht der Dienst vor dem Grund.
-        namen = list(dict.fromkeys(dienst_namen.get(rn, []) + [n for n, _ in eintraege]))
-        if rn in dienst_repos and (deploy_fehler or not namen):
-            messung.append(("server", deploy_fehler or t("dn.nicht_gemessen"), None))
-        elif rn in dienst_repos:
-            for name in namen:
-                wer = f"{name}: " if len(namen) > 1 else ""
-                e = dict(eintraege).get(name)
-                if e is None:   # kein Eintrag dieses Dienstes, oder einer ohne Objekt und Repo
-                    messung.append(("server", wer + t("dn.nicht_gemessen"), None))
-                    continue
-                alter = deploy_alter_s(e, jetzt)
-                if e.get("fehler") or not deploy_stand(e):
-                    messung.append(("server", wer + (str(e.get("fehler") or t("dn.nicht_gemessen"))), e.get("gemessen") if alter is not None else None))
-                elif alter is None:   # ein ungültiger Zeitpunkt ist nicht gemessen, nie frisch (Befund 7)
-                    messung.append(("server", wer + t("dn.zeit_ungueltig"), None))
-                elif alter > DEPLOY_ALT_S:   # veraltet (Audit S14), der Stand bleibt sichtbar
-                    messung.append(("server", wer + t("dn.veraltet", zeitpunkt(e["gemessen"])), e["gemessen"]))
-        # Der Stand der Zeile ist der Dienst mit dem grössten Rückstand, der das Bild berührt: eine veraltete Produktion verschwindet nicht
-        # hinter einem aktuellen Staging desselben Repos.
-        staende = [e for _, e in eintraege if deploy_stand(e)]
-        d = max(staende, key=lambda e: (bool(e["hinter"] and e["bildrelevant"]), e["bildrelevant"], e["hinter"]), default=None)
-        # Server hinter main ist seit dem Serverstand eine Dienstzeile (server_html), kein GitHub-Befund mehr.
-        # Auf der Karte bleibt die Kurzform, wenn Commits das Bild berühren (Massstab des Care-Tag-Wächters).
-        # Seit 02.10.2026 ist er eine eigene Art im Handlungsbedarf. Jede Befundangabe der Zeile ist ein Sprunglink auf ihren Eintrag dort.
-        sprung = lambda art, text, zweig="": f'<a href="#{hb_id(art, r["repo"], zweig)}">{html.escape(text)}</a>'
-        server_befund = bool(d and d.get("hinter") and d.get("bildrelevant"))
-        # Jeder Dienst hinter main zählt einzeln (02.12.2026), der grösste Rückstand zuerst; der Name steht dabei, sobald das Repo mehrere Dienste hat.
-        server_dienste = sorted(((n if len(namen) > 1 else "", e) for n, e in eintraege if deploy_stand(e) and e["hinter"] and e["bildrelevant"]),
-                                key=lambda x: (x[1]["bildrelevant"], x[1]["hinter"]), reverse=True)
-        if server_befund:
-            kurz.append(sprung("server", hinter_text("kurz.server", d, dienst_zweig(d))))
-        # Zweige mit dem Präfix dependabot/ (25.09.2026) zählen nicht einzeln: je Repo eine Zahl, im Block eine Zeile mit Link auf die
-        # offenen Pull Requests von Dependabot, in der Befundspalte «N Dependabot-Updates».
-        dep_seit, ren_seit = [], []
-        for z in zweige.get(r["repo"], []):
-            if z["ahead"] > 0:
-                seit = (heute - datum(z["letzter_utc"])).days if z["letzter_utc"] else None
-                if z["name"].startswith((DEPENDABOT_PRAEFIX, RENOVATE_PRAEFIX)):
-                    (dep_seit if z["name"].startswith(DEPENDABOT_PRAEFIX) else ren_seit).append(
-                        dependabot_update(r["html_url"] or f'https://github.com/{r["repo"]}', z["name"], seit))
-                    continue
-                # Ohne Zeitstempel bleibt der Zweig ein Befund: ein unbekanntes Alter wird nicht als frisch gewertet. Ein frischer Zweig
-                # steht als Information gedämpft in der Zeile, ohne Link, weil er keinen Eintrag im Handlungsbedarf hat.
-                if z["letzter_utc"] and jetzt - datetime.fromisoformat(z["letzter_utc"].replace("Z", "+00:00")) <= ZWEIG_FRIST:
-                    kurz.append(html.escape(t("kurz.zweig", z["name"], z["ahead"])))
-                    continue
-                kurz.append(sprung("zweige", t("kurz.zweig", z["name"], z["ahead"]), z["name"]))
-                # Teile statt eines fertigen Satzes: der Block Handlungsbedarf setzt Zweigname, Befund und Alter in eigene Zellen.
-                befunde.append({"zweig": z["name"], "ahead": z["ahead"], "behind": z["behind"], "seit": seit, "branch": r["default_branch"]})
-        dep_seit.sort(key=lambda u: u["gruppe"])   # Gruppenupdates ans Ende des Eintrags (03.10.2026), sonst Reihenfolge der Zweige
-        if dep_seit:
-            kurz.append(sprung("dependabot", t("kurz.dependabot", len(dep_seit))))
-        if ren_seit:
-            kurz.append(sprung("renovate", t("kurz.renovate", len(ren_seit))))
-        # CI und Sicherheitswarnungen (25.09.2026) als Befund wie die Zweige: kein Rot, der Text in der Befundspalte der Zeile.
-        p = pruef.get(r["repo"])
-        # Ein fehlgeschlagener Lauf ohne Zeitpunkt bleibt Befund, sein Alter ist unbekannt (Bestandsaudit 20.12.2026, Befund 10).
-        ci = {"workflow": p["ci_workflow"] or t("ci.workflow"),
-              "alter": alter_text(p["ci_utc"], (heute - datum(p["ci_utc"])).days, jetzt) if p["ci_utc"] else t("sv.unbekannt")} \
-            if p and p["ci"] == "fehlgeschlagen" else None
-        warn = {"n": p["warnungen"], "stufe": p["warn_stufe"]} if p and p["warnungen"] else None
-        # Die Befundspalte trägt fertiges HTML: die Sicherheitswarnungen sind ein Link auf die Dependabot-Liste des Repos (25.09.2026).
-        dependabot = (r["html_url"] or f'https://github.com/{r["repo"]}') + "/security/dependabot"
-        # Abruf-Fehler (26.09.2026, Codex-Review): GitHub wies das Repo im letzten Lauf ab (403, 404, 451 …); seine Zahlen sind dann auf
-        # dem Stand des letzten gelungenen Laufs. Code, Meldung und der erste Lauf der Reihe aus repos.fehler und repos.fehler_utc.
-        abruf = None
-        if r["fehler"]:
-            abruf = {"code": r["fehler"].split(" ", 1)[0], "text": r["fehler"],
-                     "seit": (heute - datum(r["fehler_utc"])).days if r["fehler_utc"] else None}
-            kurz.insert(0, sprung("abruf", t("kurz.abruf", abruf["code"])))
-        # Messlücken bei CI und Sicherheit (03.10.2026): der letzte Stand bleibt sichtbar, die Lücke ist ein eigener Befund.
-        for was, fehler_, gemessen in (("ci", "ci_fehler", "ci_gemessen"), ("sicherheit", "sicher_fehler", "sicher_gemessen")):
-            if p and p[fehler_]:
-                messung.append((was, p[fehler_], p[gemessen]))
-            elif not p:   # Befund 39: ohne Prüfzeile ist nichts gemessen, nie «Kein Handlungsbedarf»
-                messung.append((was, t("dn.nicht_gemessen"), None))
-        if messung:
-            kurz.insert(1 if abruf else 0, sprung("messung", t("kurz.messung", ", ".join(dict.fromkeys(t(MESSGROESSE[w]) for w, _, _ in messung)))))
-        if ci:
-            kurz.append(sprung("ci", ci_text(ci)))
-        if warn:
-            kurz.append(sprung("warn", warn_text(warn)))
-        letzte = c.execute(f"SELECT zeitstempel_utc, betreff FROM commits WHERE repo = ? AND zeitstempel_utc < ? AND {IN_ADRESSEN} ORDER BY zeitstempel_utc DESC LIMIT 5", (r["repo"], bis, *ADRESSEN)).fetchall()
-        karten.append({
-            "repo": r["repo"], "id": r["id"], "name": r["repo"].split("/")[1], "zustand": zustand, "befunde": befunde,
-            "sprache": r["sprache"] or "–", "branch": r["default_branch"], "letzter": letzter_tag, "tage_her": tage_her,
-            "letzte": letzte, "server": d, "kurz": kurz, "letzter_utc": letzter or "", "abruf": abruf,
-            "ci": ci, "warn": warn, "ci_zustand": p["ci"] if p else None, "sicher_zustand": p["sicherheit"] if p else None,
-            "ci_fehler": p["ci_fehler"] if p else None, "sicher_fehler": p["sicher_fehler"] if p else None, "messung": messung,
-            "warnliste": warn_je.get(r["repo"], []) if warn else [], "dependabot": dependabot,
-            "url": r["html_url"] or f'https://github.com/{r["repo"]}', "dependabot_zweige": len(dep_seit),
-            "updates": dep_seit, "renovate_zweige": len(ren_seit), "renovate_updates": ren_seit, "server_befund": server_befund,
-            "server_dienste": server_dienste,
-        })
+        try:
+            letzter = c.execute(f"SELECT MAX(zeitstempel_utc) FROM commits WHERE repo = ? AND zeitstempel_utc < ? AND {IN_ADRESSEN}", (r["repo"], bis, *ADRESSEN)).fetchone()[0]
+            letzter_tag = datum(letzter) if letzter else None
+            tage_her = (heute - letzter_tag).days if letzter_tag else None
+            if tage_her is None:
+                zustand = "kein eigener Commit"
+            elif tage_her <= SCHWELLEN["aktiv"]:
+                zustand = "aktiv"
+            elif tage_her <= SCHWELLEN["ruht"]:
+                zustand = f"ruht seit {tage_her} Tagen"
+            else:
+                zustand = f"liegt still, seit {tage_her} Tagen"
+            befunde, kurz, messung = [], [], []
+            rn = db.norm(r["repo"])
+            eintraege = je_repo.get(rn, [])
+            # Messvertrag (03.10.2026): ein Eintrag mit «fehler» trägt den Stand der letzten gelungenen Messung, ohne «tag» gab es keine. Je Dienst
+            # geprüft; bei mehreren Diensten eines Repos steht der Dienst vor dem Grund.
+            namen = list(dict.fromkeys(dienst_namen.get(rn, []) + [n for n, _ in eintraege]))
+            if rn in dienst_repos and (deploy_fehler or not namen):
+                messung.append(("server", deploy_fehler or t("dn.nicht_gemessen"), None))
+            elif rn in dienst_repos:
+                for name in namen:
+                    wer = f"{name}: " if len(namen) > 1 else ""
+                    e = dict(eintraege).get(name)
+                    if e is None:   # kein Eintrag dieses Dienstes, oder einer ohne Objekt und Repo
+                        messung.append(("server", wer + t("dn.nicht_gemessen"), None))
+                        continue
+                    alter = deploy_alter_s(e, jetzt)
+                    if e.get("fehler") or not deploy_stand(e):
+                        messung.append(("server", wer + (str(e.get("fehler") or t("dn.nicht_gemessen"))), e.get("gemessen") if alter is not None else None))
+                    elif alter is None:   # ein ungültiger Zeitpunkt ist nicht gemessen, nie frisch (Befund 7)
+                        messung.append(("server", wer + t("dn.zeit_ungueltig"), None))
+                    elif alter > DEPLOY_ALT_S:   # veraltet (Audit S14), der Stand bleibt sichtbar
+                        messung.append(("server", wer + t("dn.veraltet", zeitpunkt(e["gemessen"])), e["gemessen"]))
+            # Der Stand der Zeile ist der Dienst mit dem grössten Rückstand, der das Bild berührt: eine veraltete Produktion verschwindet nicht
+            # hinter einem aktuellen Staging desselben Repos.
+            staende = [e for _, e in eintraege if deploy_stand(e)]
+            d = max(staende, key=lambda e: (bool(e["hinter"] and e["bildrelevant"]), e["bildrelevant"], e["hinter"]), default=None)
+            # Server hinter main ist seit dem Serverstand eine Dienstzeile (server_html), kein GitHub-Befund mehr.
+            # Auf der Karte bleibt die Kurzform, wenn Commits das Bild berühren (Massstab des Care-Tag-Wächters).
+            # Seit 02.10.2026 ist er eine eigene Art im Handlungsbedarf. Jede Befundangabe der Zeile ist ein Sprunglink auf ihren Eintrag dort.
+            sprung = lambda art, text, zweig="": f'<a href="#{hb_id(art, r["repo"], zweig)}">{html.escape(text)}</a>'
+            server_befund = bool(d and d.get("hinter") and d.get("bildrelevant"))
+            # Jeder Dienst hinter main zählt einzeln (02.12.2026), der grösste Rückstand zuerst; der Name steht dabei, sobald das Repo mehrere Dienste hat.
+            server_dienste = sorted(((n if len(namen) > 1 else "", e) for n, e in eintraege if deploy_stand(e) and e["hinter"] and e["bildrelevant"]),
+                                    key=lambda x: (x[1]["bildrelevant"], x[1]["hinter"]), reverse=True)
+            if server_befund:
+                kurz.append(sprung("server", hinter_text("kurz.server", d, dienst_zweig(d))))
+            # Zweige mit dem Präfix dependabot/ (25.09.2026) zählen nicht einzeln: je Repo eine Zahl, im Block eine Zeile mit Link auf die
+            # offenen Pull Requests von Dependabot, in der Befundspalte «N Dependabot-Updates».
+            dep_seit, ren_seit = [], []
+            for z in zweige.get(r["repo"], []):
+                if z["ahead"] > 0:
+                    seit = (heute - datum(z["letzter_utc"])).days if z["letzter_utc"] else None
+                    if z["name"].startswith((DEPENDABOT_PRAEFIX, RENOVATE_PRAEFIX)):
+                        (dep_seit if z["name"].startswith(DEPENDABOT_PRAEFIX) else ren_seit).append(
+                            dependabot_update(r["html_url"] or f'https://github.com/{r["repo"]}', z["name"], seit))
+                        continue
+                    # Ohne Zeitstempel bleibt der Zweig ein Befund: ein unbekanntes Alter wird nicht als frisch gewertet. Ein frischer Zweig
+                    # steht als Information gedämpft in der Zeile, ohne Link, weil er keinen Eintrag im Handlungsbedarf hat.
+                    if z["letzter_utc"] and jetzt - datetime.fromisoformat(z["letzter_utc"].replace("Z", "+00:00")) <= ZWEIG_FRIST:
+                        kurz.append(html.escape(t("kurz.zweig", z["name"], z["ahead"])))
+                        continue
+                    kurz.append(sprung("zweige", t("kurz.zweig", z["name"], z["ahead"]), z["name"]))
+                    # Teile statt eines fertigen Satzes: der Block Handlungsbedarf setzt Zweigname, Befund und Alter in eigene Zellen.
+                    befunde.append({"zweig": z["name"], "ahead": z["ahead"], "behind": z["behind"], "seit": seit, "branch": r["default_branch"]})
+            dep_seit.sort(key=lambda u: u["gruppe"])   # Gruppenupdates ans Ende des Eintrags (03.10.2026), sonst Reihenfolge der Zweige
+            if dep_seit:
+                kurz.append(sprung("dependabot", t("kurz.dependabot", len(dep_seit))))
+            if ren_seit:
+                kurz.append(sprung("renovate", t("kurz.renovate", len(ren_seit))))
+            # CI und Sicherheitswarnungen (25.09.2026) als Befund wie die Zweige: kein Rot, der Text in der Befundspalte der Zeile.
+            p = pruef.get(r["repo"])
+            # Ein fehlgeschlagener Lauf ohne Zeitpunkt bleibt Befund, sein Alter ist unbekannt (Bestandsaudit 20.12.2026, Befund 10).
+            ci = {"workflow": p["ci_workflow"] or t("ci.workflow"),
+                  "alter": alter_text(p["ci_utc"], (heute - datum(p["ci_utc"])).days, jetzt) if p["ci_utc"] else t("sv.unbekannt")} \
+                if p and p["ci"] == "fehlgeschlagen" else None
+            warn = {"n": p["warnungen"], "stufe": p["warn_stufe"]} if p and p["warnungen"] else None
+            # Die Befundspalte trägt fertiges HTML: die Sicherheitswarnungen sind ein Link auf die Dependabot-Liste des Repos (25.09.2026).
+            dependabot = (r["html_url"] or f'https://github.com/{r["repo"]}') + "/security/dependabot"
+            # Abruf-Fehler (26.09.2026, Codex-Review): GitHub wies das Repo im letzten Lauf ab (403, 404, 451 …); seine Zahlen sind dann auf
+            # dem Stand des letzten gelungenen Laufs. Code, Meldung und der erste Lauf der Reihe aus repos.fehler und repos.fehler_utc.
+            abruf = None
+            if r["fehler"]:
+                abruf = {"code": r["fehler"].split(" ", 1)[0], "text": r["fehler"],
+                         "seit": (heute - datum(r["fehler_utc"])).days if r["fehler_utc"] else None}
+                kurz.insert(0, sprung("abruf", t("kurz.abruf", abruf["code"])))
+            # Messlücken bei CI und Sicherheit (03.10.2026): der letzte Stand bleibt sichtbar, die Lücke ist ein eigener Befund.
+            for was, fehler_, gemessen in (("ci", "ci_fehler", "ci_gemessen"), ("sicherheit", "sicher_fehler", "sicher_gemessen")):
+                if p and p[fehler_]:
+                    messung.append((was, p[fehler_], p[gemessen]))
+                elif not p:   # Befund 39: ohne Prüfzeile ist nichts gemessen, nie «Kein Handlungsbedarf»
+                    messung.append((was, t("dn.nicht_gemessen"), None))
+            if messung:
+                kurz.insert(1 if abruf else 0, sprung("messung", t("kurz.messung", ", ".join(dict.fromkeys(t(MESSGROESSE[w]) for w, _, _ in messung)))))
+            if ci:
+                kurz.append(sprung("ci", ci_text(ci)))
+            if warn:
+                kurz.append(sprung("warn", warn_text(warn)))
+            letzte = c.execute(f"SELECT zeitstempel_utc, betreff FROM commits WHERE repo = ? AND zeitstempel_utc < ? AND {IN_ADRESSEN} ORDER BY zeitstempel_utc DESC LIMIT 5", (r["repo"], bis, *ADRESSEN)).fetchall()
+            karten.append({
+                "repo": r["repo"], "id": r["id"], "name": r["repo"].split("/")[1], "zustand": zustand, "befunde": befunde,
+                "sprache": r["sprache"] or "–", "branch": r["default_branch"], "letzter": letzter_tag, "tage_her": tage_her,
+                "letzte": letzte, "server": d, "kurz": kurz, "letzter_utc": letzter or "", "abruf": abruf,
+                "ci": ci, "warn": warn, "ci_zustand": p["ci"] if p else None, "sicher_zustand": p["sicherheit"] if p else None,
+                "ci_fehler": p["ci_fehler"] if p else None, "sicher_fehler": p["sicher_fehler"] if p else None, "messung": messung,
+                "warnliste": warn_je.get(r["repo"], []) if warn else [], "dependabot": dependabot,
+                "url": r["html_url"] or f'https://github.com/{r["repo"]}', "dependabot_zweige": len(dep_seit),
+                "updates": dep_seit, "renovate_zweige": len(ren_seit), "renovate_updates": ren_seit, "server_befund": server_befund,
+                "server_dienste": server_dienste,
+            })
+        except Exception as e:   # noqa: BLE001, Befund 41: ein kaputtes Repo fällt allein weg, Lage, Handlungsbedarf und die übrigen Zeilen bleiben
+            zeile = teilfehler(f"Projektdaten {r['repo']}", e)
+            if kaputt is not None:
+                kaputt.append(zeile)
+
     # Nach letztem Commit, neuester zuerst, unabhängig von Zustand oder Befund: der Befund steht als
     # Zweigzeile in der Karte und im Lagesatz, nicht als Rang und nicht als blauer Rahmen (Blau liest
     # sich als «ausgewählt», gemessen 11.09.2026).
@@ -1422,6 +1439,11 @@ def kacheldaten(c, heute, jetzt):
     Schnitt mit der Kartenmenge nach Karenz: sonst zählt ein ausgeschiedenes Repo in der Zahl, aber nicht in
     der Repozahl (Codex-Befund 11.09.2026, live «686 Commits in 7 Repos» bei 8 Repos in derselben Abfrage).
     Kopf und Karten bleiben bei der Kartenzählung."""
+    return [kachel_heute(c, heute, jetzt), kachel_sieben(c, heute, jetzt), kachel_dreissig(c, heute, jetzt)]
+
+
+def kachel_heute(c, heute, jetzt):
+    """Die Heute-Kachel. Jede Kachel bereitet ihre Daten in ihrem eigenen Block vor (Bestandsaudit 20.12.2026, Befund 40)."""
     # Heute: der ganze laufende Kalendertag bis jetzt (Obergrenze jetzt, damit ein Zeitstempel aus der Zukunft nicht
     # mitzählt) gegen den ganzen gestrigen, je von Mitternacht zu Mitternacht in der Zone des Systems. Das ist die
     # eine benannte Ausnahme von der Regel «nie eine angebrochene Periode gegen eine ganze» (Entscheid 20.09.2026):
@@ -1443,9 +1465,12 @@ def kacheldaten(c, heute, jetzt):
             zuletzt = datum(letzter)
             tag_zeilen = fenster_commits(c, tag0(zuletzt), tag0(zuletzt + timedelta(days=1)))
     aufteilung = repo_aufteilung(tag_zeilen)
-    aus = [{"n": len(commits_heute), "vor": vor1, "aufteilung": aufteilung, "commits": tag_zeilen, "zuletzt": zuletzt, "label": t("kachel.heute"),
-            **vergleich(t("kachel.gestern"), len(commits_heute), vor1), "zeile2": ""}]
+    return {"n": len(commits_heute), "vor": vor1, "aufteilung": aufteilung, "commits": tag_zeilen, "zuletzt": zuletzt, "label": t("kachel.heute"),
+            **vergleich(t("kachel.gestern"), len(commits_heute), vor1), "zeile2": ""}
 
+
+def kachel_sieben(c, heute, jetzt):
+    """Die Kachel letzte 7 Tage (Befund 40: eigene Vorbereitung im eigenen Block)."""
     # Letzte 7 Tage (30.09.2026, ersetzt die Kalenderwoche): heute und die sechs Kalendertage davor bis jetzt, ein Balken je Tag, heute
     # rechts, verglichen mit den ganzen sieben Tagen davor. Darüber der gleitende 7-Tage-Durchschnitt je Tag (Mittel der sieben Tage bis
     # und mit diesem Tag), dafür reicht das Vergleichsfenster: die Werte der 14 Tage aus denselben zwei Fenstern wie Zahl und Vergleichswert.
@@ -1459,14 +1484,17 @@ def kacheldaten(c, heute, jetzt):
     # geladen ist, steht gedämpft «Zeilen werden nachgeladen» statt einer halben Zahl. Die sieben Tage davor stehen im title.
     zeile3 = html.escape(t("kachel.nachladen")) if offen_w or offen_v else kachel_zeilen(plus_w, minus_w) + teilsumme(ohne_w, sum(tage_w))
     tage7 = [start7 + timedelta(days=i) for i in range(7)]
-    aus.append({"n": sum(tage_w), "vor": sum(tage_v), "tage": tage_w, "schnitt": schnitt7, "label": t("kachel.label30", 7),
+    return {"n": sum(tage_w), "vor": sum(tage_v), "tage": tage_w, "schnitt": schnitt7, "label": t("kachel.label30", 7),
                 "stellen": [fmt.wochentag_datum(d) for d in tage7], "xlabels": [fmt.wochentag(d) for d in tage7],
                 **vergleich(t("kachel.davor", 7), sum(tage_w), sum(tage_v)),
                 "zeile2": t("kachel.an_tagen", sum(1 for v in tage_w if v), 7, beruehrt), "paare": (sum(1 for v in tage_w if v), 7, beruehrt),
                 "zeile3": zeile3, "zeile3_title": "" if offen_w or offen_v else
                     t("kachel.zeilen_davor", zeilen_text(plus_v, minus_v)) + "\n" + t("kachel.aus_title", t("kachel.aus_7"), fmt.zahl(aus_w), dateien_w, fmt.zahl(db.EINZEL_MAX), ohne_w + ohne_v),
-                "legende": t("kachel.leg7", sw(balken=True), sw(schnitt=True)), "was": t("kachel.was7")})
+                "legende": t("kachel.leg7", sw(balken=True), sw(schnitt=True)), "was": t("kachel.was7")}
 
+
+def kachel_dreissig(c, heute, jetzt):
+    """Die Kachel 30 Tage (Befund 40: eigene Vorbereitung im eigenen Block)."""
     # 30 Tage: rollendes Fenster nach lokalem Datum gegen die 30 Tage davor. Die gestrichelte Linie zeigt die ganzen Vortage, der Vergleichswert
     # zählt sie bis zum selben Zeitpunkt (vorfenster, Befund 10) wie Woche und 7 Tage.
     n30 = 30
@@ -1474,19 +1502,23 @@ def kacheldaten(c, heute, jetzt):
     tage_v, _ = fensterwerte(c, heute - timedelta(days=2 * n30 - 1), heute - timedelta(days=n30), jetzt)
     voll, vor = kumuliert(tage_t), kumuliert(tage_v)
     vor_n = sum(zeitfensterwerte(c, *vorfenster(heute - timedelta(days=n30 - 1), heute, jetzt, n30), n30)[0])
-    aus.append({"n": voll[-1], "vor": vor_n, "voll": voll, "vergleich": vor, "label": t("kachel.label30", n30),
+    return {"n": voll[-1], "vor": vor_n, "voll": voll, "vergleich": vor, "label": t("kachel.label30", n30),
                 "stellen": [fmt.datum_jahr(heute - timedelta(days=n30 - 1 - i)) for i in range(n30)],
                 "stellen_v": [fmt.datum_jahr(heute - timedelta(days=2 * n30 - 1 - i)) for i in range(n30)],
                 **vergleich(t("kachel.davor", n30), voll[-1], vor_n),
                 "zeile2": t("kachel.an_tagen", sum(1 for v in tage_t if v), n30, beruehrt), "paare": (sum(1 for v in tage_t if v), n30, beruehrt), "x": (t("kachel.tag", 1), t("kachel.tag", n30)),
-                "legende": t("kachel.leg30", sw(), sw(True), n30), "was": t("kachel.was30", n30), "laeuft": True})
-    return aus
+                "legende": t("kachel.leg30", sw(), sw(True), n30), "was": t("kachel.was30", n30), "laeuft": True}
 
 
 def kachelvarianten(c, heute, jetzt):
     """Die zweiten Fenster der Kacheln 2 und 3 für die Umschalter (30.09.2026): Kalenderwoche und laufender Monat; der Reiter
     Vormonat ist am 04.10.2026 entfallen. Die Vorgaben (7 Tage, 30 Tage) kommen aus kacheldaten. Jede Variante rechnet Zahl, Vergleich, aktive
     Tage und Repos aus ihren eigenen Fenstern."""
+    return {"k2": [("woche", kachel_woche(c, heute, jetzt))], "k3": [("monat", kachel_monat(c, heute, jetzt))]}
+
+
+def kachel_woche(c, heute, jetzt):
+    """Das Fenster Woche der Kachel 2 (Befund 40: eigene Vorbereitung im Block der Kachel)."""
     jetzt_u = jetzt.astimezone(timezone.utc)
     # Woche: Montag bis jetzt gegen die Vorwoche zum selben Zeitpunkt (vorwoche_fenster, wie die Projektzeilen); sieben feste Plätze
     # Mo bis So, künftige Tage bleiben leer. Gestrichelt die ganze Vorwoche je Wochentag (01.10.2026, vorher eine waagrechte Linie auf
@@ -1497,7 +1529,7 @@ def kachelvarianten(c, heute, jetzt):
     vorwoche, _ = fensterwerte(c, montag - timedelta(days=7), montag - timedelta(days=1), jetzt)
     woche = [montag + timedelta(days=i) for i in range(7)]
     an_w = sum(1 for v in tage_w if v)
-    k2 = {"n": sum(tage_w), "vor": sum(tage_v), "tage": tage_w, "vorwoche": vorwoche, "label": t("kachel.woche"),
+    return {"n": sum(tage_w), "vor": sum(tage_v), "tage": tage_w, "vorwoche": vorwoche, "label": t("kachel.woche"),
           "stellen": [fmt.wochentag_datum(d) for d in woche], "stellen_v": [fmt.wochentag_datum(d - timedelta(days=7)) for d in woche], "xlabels": [fmt.wochentag(d) for d in woche],
           **vergleich(t("kachel.vorwoche"), sum(tage_w), sum(tage_v)),
           "zeile2": t("kachel.an_tagen", an_w, n_tage, beruehrt), "paare": (an_w, n_tage, beruehrt),
@@ -1509,6 +1541,10 @@ def kachelvarianten(c, heute, jetzt):
               t("kachel.zeilen_vor", zeilen_text(plus_v, minus_v)) + "\n" + t("kachel.aus_title", t("kachel.aus_woche"), fmt.zahl(aus_w), dateien_w, fmt.zahl(db.EINZEL_MAX), ohne_w + ohne_v),
           "legende": t("kachel.leg_woche", sw(balken=True), sw(schnitt=True, ref=True)), "was": t("kachel.was_woche")}
 
+
+def kachel_monat(c, heute, jetzt):
+    """Das Fenster Monat der Kachel 3 (Befund 40: eigene Vorbereitung im Block der Kachel)."""
+    jetzt_u = jetzt.astimezone(timezone.utc)
     # Monat: vom 1. bis jetzt kumuliert auf der x-Achse des ganzen Monats, gestrichelt der ganze Vormonat kumuliert. Der Vergleichswert
     # zählt den Vormonat vom 1. bis zum selben Tag im selben Abstand ab dessen Tagesbeginn; ist der Vormonat kürzer, gilt sein letzter Tag.
     m0 = heute.replace(day=1)
@@ -1523,7 +1559,7 @@ def kachelvarianten(c, heute, jetzt):
     # ponytail: ein Vormonat mit mehr Tagen als der laufende wird auf dessen Länge gekürzt, sein letzter Tag fehlt dann in der Linie.
     vgl_m = kumuliert(tage_pm)[:m_tage]
     an_m = sum(1 for v in tage_m if v)
-    monat = {"n": sum(tage_m), "vor": vor_m, "voll": [(lage_x(i, m_tage), v) for i, v in enumerate(kumuliert(tage_m))],
+    return {"n": sum(tage_m), "vor": vor_m, "voll": [(lage_x(i, m_tage), v) for i, v in enumerate(kumuliert(tage_m))],
              "vergleich": [(lage_x(i, m_tage), v) for i, v in enumerate(vgl_m)], "label": t("kachel.monat"),
              "stellen": [fmt.datum_jahr(m0 + timedelta(days=i)) for i in range(heute.day)],
              "stellen_v": [fmt.datum_jahr(pm0 + timedelta(days=i)) for i in range(len(vgl_m))],
@@ -1531,8 +1567,6 @@ def kachelvarianten(c, heute, jetzt):
              "zeile2": t("kachel.an_tagen", an_m, heute.day, ber_m), "paare": (an_m, heute.day, ber_m),
              "x": (fmt.datum(m0), fmt.datum(m0 + timedelta(days=m_tage - 1))), "laeuft": True,
              "legende": t("kachel.leg_monat", sw(), sw(True), fmt.monat(m0), fmt.monat(pm0)), "was": t("kachel.was_monat", fmt.monat(m0))}
-
-    return {"k2": [("woche", k2)], "k3": [("monat", monat)]}
 
 
 def server_lesen():
@@ -1770,10 +1804,19 @@ def block(name, fn, *args):
     try:
         return fn(*args)
     except Exception as e:
-        _blockfehler.get([]).append(name)
+        return teilfehler(name, e)
+
+
+def teilfehler(name, e):
+    """Ein Teil, der für sich bricht: der Name einmal je Seitenaufbau in den Blockfehlern (Titel, /gesund), der Traceback im Log, an seiner Stelle
+    die Fehlerzeile in Warnfarbe. Für Blöcke und seit Bestandsaudit 20.12.2026 (Befund 41) für ein einzelnes Repo in projekte(), das dreimal je
+    Seite gelesen wird."""
+    liste = _blockfehler.get([])
+    if name not in liste:
+        liste.append(name)
         print(f"FEHLER Block {name}: {type(e).__name__}: {e}", flush=True)
-        traceback.print_exc()
-        return f'<p class="blockfehler glut" data-block="{html.escape(name)}">{t("blockfehler", html.escape(type(e).__name__))}</p>'
+        traceback.print_exception(e)
+    return f'<p class="blockfehler glut" data-block="{html.escape(name)}">{t("blockfehler", html.escape(type(e).__name__))}</p>'
 
 
 def server_stand_block(s, jetzt):
@@ -1821,7 +1864,7 @@ def server_lage_block(s, jetzt):
         zahl = (zeitspanne(spanne_s(boot, jetzt)), t("sv.laeuft_seit_boot", fmt.zeitpunkt(boot)), False)
     else:
         zahl = (t("leer_strich"), t("sv.boot_ungemessen"), False)
-    zahl_html = f'<div class="n"><b class="{"glut" if zahl[2] else "blau"}">{zahl[0]}</b><span>{zahl[1]}</span></div>'
+    zahl_html = f'<div class="n"><b class="{"glut" if zahl[2] else "blau"}">{html.escape(zahl[0])}</b><span>{html.escape(zahl[1])}</span></div>'
     return f'<p class="f">{geschuetzt(satz)}</p>{zahl_html}'
 
 
@@ -1891,8 +1934,8 @@ def server_dienste_block(s, jetzt):
                 txt = t("dn.c_laeuft", html.escape(c["name"]), uhr(c["seit_utc"], heute), bild_kurz(c.get("bild")))
                 if c.get("gesund"):
                     txt += t("dn.gesund") if c["gesund"] == "healthy" else f', <span class="glut">{html.escape(c["gesund"])}</span>'
-                if c.get("neustarts"):   # Dockers RestartCount: Neustarts durch die Restart-Policy, nicht der Host-Neustart
-                    txt += t("dn.neustarts", c["neustarts"])
+                if zahl_wert(c.get("neustarts")):   # Dockers RestartCount: Neustarts durch die Restart-Policy, nicht der Host-Neustart; nur eine Zahl (Befund 23)
+                    txt += t("dn.neustarts", fmt.zahl(c["neustarts"]))
             elif c["status"] == "fehlt":
                 txt = f'<span class="glut">{html.escape(c["name"])} {PRUEFEN}</span>'
             elif c["status"] == "ungemessen":
@@ -1923,7 +1966,7 @@ def server_dienste_block(s, jetzt):
                 zuletzt, zustand_ = t("dn.lz_zuletzt", uhr(tm_["letzter_utc"], heute)), t("dn.lz_sauber")
             else:
                 zuletzt = f'<span class="glut">{t("dn.lz_zuletzt", uhr(tm_["letzter_utc"], heute))}</span>'
-                zustand_ = f'<span class="glut">{t("dn.lz_gescheitert", html.escape(tm_.get("ergebnis") or "?"), tm_.get("exit"))}</span>'
+                zustand_ = f'<span class="glut">{t("dn.lz_gescheitert", html.escape(tm_.get("ergebnis") or "?"), html.escape(str(tm_.get("exit"))))}</span>'
             naechster = uhr(tm_["naechster_utc"], heute) if tm_.get("naechster_utc") else (t("dn.nach_lauf") if tm_ in laufend else t("dn.kein_termin"))
             naechster = t("dn.lz_naechster", naechster)
             if tm_ in gestoppt:
@@ -1947,11 +1990,11 @@ def server_dienste_block(s, jetzt):
             if dp.get("neuer"):   # Befund 47: ein Release-Bild liegt Versionen zurück, keine Commits
                 dep = t("dn.version", html.escape(dp["tag"]), html.escape(hinter_text("ps.hinter", dp, zweig)))
             elif dp["hinter"]:
-                dep = t("dn.hinter", dp["tag"], dp["hinter"], dp["origin_main"], dp["bildrelevant"], zweig)
+                dep = t("dn.hinter", html.escape(dp["tag"]), dp["hinter"], html.escape(dp["origin_main"]), dp["bildrelevant"], zweig)
             elif deploy_gleich(dp):
-                dep = t("dn.gleich", dp["tag"], zweig)
+                dep = t("dn.gleich", html.escape(dp["tag"]), zweig)
             else:   # 0 hinter, aber ein anderer Commit (Befund 13): ein Stand vor main oder neben einem zurückgesetzten main
-                dep = f'<span class="glut">{t("dn.abweichend", dp["tag"], dp["origin_main"], zweig)}</span>'
+                dep = f'<span class="glut">{t("dn.abweichend", html.escape(dp["tag"]), html.escape(dp["origin_main"]), zweig)}</span>'
             if dp.get("fehler"):   # Messfehler seit 03.10.2026: der letzte gelungene Stand bleibt, als solcher benannt
                 dep = f'<span class="glut">{t("dn.alter_stand", html.escape(str(dp["fehler"])), dep)}</span>'
             elif alter > DEPLOY_ALT_S:
@@ -2049,11 +2092,11 @@ def fuss_firewall(s):
         return mz(t("mz.reihe"), f'<span class="glut">{t("mz.keine_reihe")}</span>')
     ufw = (html.escape(fw["ufw"]) if fw["ufw"] else nicht_gemessen(s, "firewall.ufw") if "firewall.ufw" in (s.get("ungemessen") or {})
            else t("mz.ufw_fehlt"))
-    feuer = mz(t("mz.reihe"), t("mz.ufw", fw["art"], ufw))
+    feuer = mz(t("mz.reihe"), t("mz.ufw", html.escape(str(fw["art"])), ufw))
     for name in fw.get("nicht_gemessen") or ():
-        feuer += mz(name, nicht_gemessen(s, f"firewall.{name}", "glut"))
+        feuer += mz(html.escape(str(name)), nicht_gemessen(s, f"firewall.{name}", "glut"))
     for name, k in fw["familien"].items():
-        feuer += mz(name, ", ".join(f'<span class="glut">{t("mz.kette_leer", kette)}</span>' if not k[kette] else f'{kette} {k[kette]}' for kette in KETTEN if kette in k))
+        feuer += mz(html.escape(str(name)), ", ".join(f'<span class="glut">{t("mz.kette_leer", kette)}</span>' if not k[kette] else f'{kette} {html.escape(str(k[kette]))}' for kette in KETTEN if kette in k))
     if fw["art"] == "nftables":
         feuer += mz("nftables", nicht_gemessen(s, "firewall.nftables"))
     feuer += mz(t("mz.persistent"), t("mz.persistent_ja") if fw["persistent"] else nicht_gemessen(s, "firewall.persistent") if fw["persistent"] is None
@@ -2071,7 +2114,7 @@ def fuss_firewall(s):
         feuer += mz(t("mz.nach_neustart"), title=t("mz.vergleich_title"), v=f'<span class="glut">{t("mz.weicht_ab")}</span>')
     for tab, fam in (fw.get("tabellen") or {}).items():   # nat und raw je Familie, ohne die Zeilen von Docker und tailscaled (15.11.2026)
         abw = [name for name, gleich in fam.items() if gleich is False]
-        feuer += mz(html.escape(tab), f'<span class="glut">{t("mz.tabelle_weicht", ", ".join(abw))}</span>' if abw
+        feuer += mz(html.escape(tab), f'<span class="glut">{t("mz.tabelle_weicht", html.escape(", ".join(map(str, abw))))}</span>' if abw
                     else nicht_gemessen(s, "firewall.gespeichert") if None in fam.values() else t("mz.tabelle_gleich"))
     return feuer
 
@@ -2391,8 +2434,8 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         darunter je Einzelheit eine Unterzeile mit Ellipse; Folgezeilen fluchten auf der Textkante nach dem Punkt. `zeilen` sind Paare
         (HTML, Zusatzklasse), « hbzwei» lässt zwei Zeilen zu. Der volle Text steht im title. Die id (hb_id) ist das Ziel der Befundangaben in Projektzeile und Kopf."""
         kl = f' class="{klasse}"' if klasse else ""
-        return (f'<li id="{hb_id(art, k["repo"], zweig)}"{kl} title="{html.escape(titel)}"><a class="hbrepo" href="{html.escape(link or k["url"])}" target="_blank" rel="noopener">'
-                f'{html.escape(k["name"])}</a>' + "".join(f'<span class="hbz{zusatz}">{z}</span>' for z, zusatz in zeilen) + "</li>")
+        return (f'<li id="{hb_id(art, k["repo"], zweig)}"{kl} title="{html.escape(titel)}">' + verweis(link or k["url"], html.escape(k["name"]), ' class="hbrepo"')
+                + "".join(f'<span class="hbz{zusatz}">{z}</span>' for z, zusatz in zeilen) + "</li>")
 
     def rest_html(rest):
         return f' <span class="hbrest">{html.escape(rest)}</span>' if rest else ""
@@ -2437,9 +2480,8 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         """Je Update eine Unterzeile (03.10.2026): Paket und Zielversion als Link auf den PR in Textfarbe, gedämpft das Alter; Gruppenupdates
         stehen am Ende (projekte sortiert sie dorthin)."""
         titel = f'{k["name"]}: ' + ", ".join(f'{u["paket"]} {u["version"]}'.strip() for u in updates)
-        zeilen = [f'<a href="{html.escape(u["url"])}" target="_blank" rel="noopener">'
-                  + (html.escape(u["paket"]) if u["gruppe"] else f'<span translate="no">{html.escape(u["paket"])}</span>')
-                  + (f' {html.escape(u["version"])}' if u["version"] else "") + "</a>"
+        zeilen = [verweis(u["url"], (html.escape(u["paket"]) if u["gruppe"] else f'<span translate="no">{html.escape(u["paket"])}</span>')
+                          + (f' {html.escape(u["version"])}' if u["version"] else ""))
                   + rest_html(seit_text(u["seit"]) if u["seit"] is not None else "") for u in updates]
         zeilen = [(z, "") for z in zeilen]
         return eintrag(k, art, zeilen, titel, k["url"] + f"/pulls?q=is:pr+is:open+author:app/{art}")
@@ -2665,13 +2707,16 @@ def umschalt_kachel(gruppe, varianten):
 
 
 def kacheln_block(c, heute, jetzt, heute_offen=False):
-    h, k7, k30 = kacheldaten(c, heute, jetzt)
-    h["offen"] = heute_offen
-    h["sichtbar"] = {r for (r,) in c.execute("SELECT repo FROM repos WHERE gesehen >= ?", (karenzgrenze(c),))}   # dieselbe Menge wie projekte()
-    extra = kachelvarianten(c, heute, jetzt)
-    return (block(f"Kachel {h['label']}", kachel_block, h)
-            + block("Kachel 2", umschalt_kachel, "k2", [("7", k7)] + extra["k2"])
-            + block("Kachel 3", umschalt_kachel, "k3", [("30", k30)] + extra["k3"]))
+    """Die drei Kennzahl-Kacheln, jede mit ihrer Vorbereitung im eigenen Block (Bestandsaudit 20.12.2026, Befund 40): vorher rechnete der Block
+    Kennzahlen alle Fenster vorab, und ein Fehler im Monatsfenster nahm alle drei Kacheln mit."""
+    def heute_():
+        h = kachel_heute(c, heute, jetzt)
+        h["offen"] = heute_offen
+        h["sichtbar"] = {r for (r,) in c.execute("SELECT repo FROM repos WHERE gesehen >= ?", (karenzgrenze(c),))}   # dieselbe Menge wie projekte()
+        return kachel_block(h)
+    return (block(f"Kachel {t('kachel.heute')}", heute_)
+            + block("Kachel 2", lambda: umschalt_kachel("k2", [("7", kachel_sieben(c, heute, jetzt)), ("woche", kachel_woche(c, heute, jetzt))]))
+            + block("Kachel 3", lambda: umschalt_kachel("k3", [("30", kachel_dreissig(c, heute, jetzt)), ("monat", kachel_monat(c, heute, jetzt))])))
 
 
 def alter_text(letzter_utc, tage_her, jetzt):
@@ -2830,7 +2875,8 @@ def projekte_block(c, heute, jetzt, ruhend=False):
     """Alle Repos, eine Zeile je Repo, in zwei Gruppen nach dem Wochenwert und darin nach letztem Commit; ruhende und
     stillliegende gedämpft. 0 Commits in der laufenden Woche zählt als ohne, auch mit Befund. Jede Zeile ist ein eigener Block."""
     schluessel, reihen, zeilen_w, tage_w = wochenreihen(c, heute, jetzt, zeilen=True)
-    karten = projekte(c, heute, jetzt)
+    kaputt = []
+    karten = projekte(c, heute, jetzt, kaputt)
     vorwoche = vorwoche_je_repo(c, *vorwoche_fenster(heute, jetzt))
     tage = tagesreihen(c, heute, jetzt, n=PD_TAGE)
     leer = (0, 0, 0, 0)
@@ -2869,7 +2915,7 @@ def projekte_block(c, heute, jetzt, ruhend=False):
         teile.append(kopf + f'<div class="pliste{" aktiv" if aktiv_ else ""}">{"".join(zeile(k) for k in ks)}</div>' + ("" if aktiv_ else "</details>"))
         erste = False
     return f"""<h3 class="titel">{t("projekte.titel")}{meta}</h3>
-  {"".join(teile) if karten else f'<p class="sub">{t("projekte.leer")}</p>'}"""
+  {"".join(teile) if karten else f'<p class="sub">{t("projekte.leer")}</p>'}{"".join(kaputt)}"""
 
 
 RUECKBLICK = ("7", "30", "60", "90", "beginn")   # Beschriftung aus der Texttabelle, rb.30 und so weiter

@@ -1495,6 +1495,90 @@ def ba60():
     assert "seit" in z and "Grund nicht gemeldet" in z, z
 
 
+
+# Klasse E: Isolation und Escaping (harte Grenze «jeder Block rendert für sich»).
+
+@pruefung("ba40", "Bestandsaudit 40: die Vorbereitung jeder Kachel liegt in ihrer Isolation, ein Fehler im Monatsfenster nimmt die übrigen Kacheln nicht mit")
+def ba40():
+    db, web = umgebung()
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        commit(c, "a1", "o/a", jetzt - timedelta(minutes=5))
+    def kaputt(*a):
+        raise ValueError("Monatsfenster kaputt")
+    web.vormonat_fenster = kaputt
+    h = web.seite()
+    kacheln = h[h.index('<div class="tiles3">'):h.index('id="handlung"')]
+    assert "Commits heute" in kacheln and "Commits letzte 7 Tage" in kacheln and kacheln.count("blockfehler") == 1, (kacheln.count("blockfehler"), kacheln[:600])
+
+
+@pruefung("ba41", "Bestandsaudit 41: ein kaputtes Repo fällt allein weg, Lage, Handlungsbedarf und die übrigen Projektzeilen bleiben")
+def ba41():
+    db, web = umgebung()
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        for r in ("o/gut", "o/kaputt"):
+            repo_zeile(c, r)
+            c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) VALUES (?, 'keine', 'ok', 'x', 'x', 'x')", (r,))
+        commit(c, "g1", "o/gut", jetzt - timedelta(minutes=5))
+        c.execute("INSERT INTO zweige (repo, name, ahead, behind, letzter_utc) VALUES ('o/kaputt', 'wip', 1, 0, 'kein Datum')")
+    fehler = []
+    h = web.seite(fehler=fehler)
+    assert 'id="p-o_2f_gut"' in h and 'id="p-o_2f_kaputt"' not in h, "das kaputte Repo fällt allein weg"
+    for teil in ("GitHub-Lage", "Handlungsbedarf", "Projekte"):
+        assert teil not in fehler, (teil, fehler)
+    assert any("o/kaputt" in f for f in fehler), ("der Ausfall bleibt sichtbar", fehler)
+
+
+BOESE = "<x-boese>"
+
+
+@pruefung("ba23", "Bestandsaudit 23: jede Ausgabe aus server.json, deploy.json und GitHub geht durch html.escape")
+def ba23():
+    db, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    s["maschine"]["vcores"] = BOESE
+    s["zustand"].update(pakete_upgradebar=2, pakete_quellen={BOESE + ":stable": 2}, unattended_upgrades=True, neustart_pakete=[BOESE])
+    s["firewall"] = {"art": BOESE, "ufw": None, "familien": {BOESE: {"INPUT": 3}}, "nicht_gemessen": [BOESE], "persistent": True, "wie_gespeichert": False,
+                     "tabellen": {BOESE: {BOESE: False}}, "gespeichert_utc": None, "seit_neustart": False}
+    d = s["dienste"][0]
+    d["container"][0].update(status=BOESE, gesund=BOESE, neustarts=BOESE)
+    d["timer"] = [{"unit": BOESE, "timer_aktiv": "active", "status": "inactive", "gestartet_utc": None, "letzter_utc": web.iso_utc(), "ergebnis": BOESE, "exit": BOESE,
+                   "naechster_utc": None}]
+    eintrag = {"repo": d["repo"], "tag": BOESE, "origin_main": BOESE, "branch": BOESE, "hinter": 1, "bildrelevant": 1, "gleich": False, "commits": [], "gemessen": web.iso_utc()}
+    d["deploy"] = eintrag
+    web.SERVER.write_text(json.dumps(s))
+    web.DEPLOY.write_text(json.dumps({d["name"]: eintrag}))
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, d["repo"])
+        c.execute("INSERT INTO pruefungen (repo, ci, ci_workflow, ci_utc, sicherheit, warnungen, warn_stufe, gesehen) VALUES (?, 'fehlgeschlagen', ?, NULL, 'ok', 1, ?, 'x')",
+                  (d["repo"], BOESE, BOESE))
+        c.execute("INSERT INTO warnungen (repo, nummer, paket, oekosystem, manifest, stufe, behoben, url, scope) VALUES (?, 1, ?, ?, ?, ?, ?, 'https://github.com/x', ?)",
+                  (d["repo"], BOESE, BOESE, BOESE, BOESE, BOESE, BOESE))
+    h = web.seite(handlung=frozenset({f"warn:{d['repo']}"}))
+    stellen = [h[max(0, i - 120):i + 20] for i in range(len(h)) if h.startswith(BOESE, i)]
+    assert not stellen, stellen[:4]
+
+
+@pruefung("ba24", "Bestandsaudit 24: Links nur mit http oder https, sonst steht der Text da")
+def ba24():
+    db, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    s["dienste"][0]["link"] = "javascript:alert(1)"
+    web.SERVER.write_text(json.dumps(s))
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("UPDATE repos SET html_url = 'javascript:alert(2)' WHERE repo = 'o/a'")
+        c.execute("INSERT INTO pruefungen (repo, ci, ci_workflow, ci_utc, sicherheit, warnungen, warn_stufe, gesehen) VALUES ('o/a', 'fehlgeschlagen', 'CI', NULL, 'ok', 1, 'high', 'x')")
+        c.execute("INSERT INTO warnungen (repo, nummer, paket, stufe, behoben, url, scope) VALUES ('o/a', 1, 'p', 'high', '1', 'javascript:alert(3)', 'runtime')")
+    h = web.seite(handlung=frozenset({"warn:o/a"}))
+    boese = re.findall(r'href="(?!https?://|#|/)[^"]*"', h)
+    assert not boese, boese
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         PRUEFUNGEN[sys.argv[1]][1]()
