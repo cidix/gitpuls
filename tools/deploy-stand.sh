@@ -29,18 +29,20 @@ tab = json.load(open(sys.argv[1]))
 if not isinstance(tab, dict) or not isinstance(tab.get("dienste"), list):
     sys.exit("Diensttabelle ungültig: erwartet ein Objekt mit einer Liste unter \"dienste\"")
 namen = [d.get("name") if isinstance(d, dict) else None for d in tab["dienste"]]
+# Kein Steuerzeichen in einem Feld, das ins Tabformat geht (Bestandsaudit 20.12.2026, Befund 59): ein ungültiger Name steht nie selbst da.
+steuer = lambda w: any(ord(z) < 32 or ord(z) == 127 for z in w)
 for i, d in enumerate(tab["dienste"]):
     name = namen[i]
-    if not isinstance(name, str) or not name or any(z in name for z in "\x1f\t\n"):
-        print("fehler", name if isinstance(name, str) and name.strip() else f"Eintrag {i + 1}", "", "Diensttabelle: Eintrag ohne gültigen Namen", sep="\x1f")
+    if not isinstance(name, str) or not name.strip() or steuer(name):
+        print("fehler", f"Eintrag {i + 1}", "", "Diensttabelle: Eintrag ohne gültigen Namen", sep="\x1f")
         continue
     if namen.count(name) > 1:   # der Name ist der Schlüssel in deploy.json: doppelt hiesse wieder überschreiben
         print("fehler", name, "", "Diensttabelle: Name mehrfach vergeben", sep="\x1f")
         continue
     c = d.get("container", [])
     werte = [d.get("repo") or "", c[0] if isinstance(c, list) and c else "", d.get("checkout") or ""]
-    if not isinstance(c, list) or not all(isinstance(x, str) for x in c) or not all(isinstance(w, str) and not any(z in w for z in "\x1f\t\n") for w in werte):
-        print("fehler", name, werte[0] if isinstance(werte[0], str) else "", "Diensttabelle: repo, checkout und container ungültig", sep="\x1f")
+    if not isinstance(c, list) or not all(isinstance(x, str) for x in c) or not all(isinstance(w, str) and not steuer(w) for w in werte):
+        print("fehler", name, werte[0] if isinstance(werte[0], str) and not steuer(werte[0]) else "", "Diensttabelle: repo, checkout und container ungültig", sep="\x1f")
         continue
     print("ok", name, *werte, sep="\x1f")' "$DIENSTE") || exit 1
 
@@ -65,7 +67,9 @@ printf '%s\n' "$EINTRAEGE" | while IFS=$US read -r art name repo behaelter check
     [ -n "$branch" ] || { fehler "Default-Branch von origin in $checkout nicht lesbar"; continue; }
     kopf=$(git -C "$checkout" rev-parse --short "origin/$branch" 2>/dev/null) || { fehler "origin/$branch in $checkout nicht lesbar"; continue; }
     # Stand: zuerst das Revisionslabel des Containers (nur eine SHA zählt), dann der Tag als Commit, dann der Git-Tag v<tag>.
-    rev=$(docker inspect "$behaelter" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null)
+    # Ein gescheiterter Labelabruf ist kein fehlendes Label (Befund 68): er macht den Stand des Dienstes nicht gemessen.
+    rev=$(docker inspect "$behaelter" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null) \
+        || { fehler "Label org.opencontainers.image.revision von $behaelter nicht lesbar"; continue; }
     case $rev in *[!0-9a-f]*) rev=;; esac
     stand=
     for ref in $rev "$tag" "v$tag"; do
@@ -75,12 +79,18 @@ printf '%s\n' "$EINTRAEGE" | while IFS=$US read -r art name repo behaelter check
     # Release-Bild (11.10.2026): trägt der Container das Label org.opencontainers.image.version (release.yml), ist der Vergleich das neueste
     # Release-Tag v*, nicht main. Auf dem neuesten Release gibt es keinen Befund, auch wenn main weiter ist; je neueres Release steht eine
     # Zeile «neuere Version verfügbar» mit seiner Nummer in "commits", und "hinter" zählt die neueren Releases.
-    version=$(docker inspect "$behaelter" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null)
+    version=$(docker inspect "$behaelter" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null) \
+        || { fehler "Label org.opencontainers.image.version von $behaelter nicht lesbar"; continue; }
     case $version in *[!0-9.]*|.*|*.) version=;; esac
     neuer=
     if [ -n "$version" ]; then
-        neuere=$(git -C "$checkout" tag -l 'v[0-9]*' --sort=-v:refname | awk -v eigen="v$version" '$0 == eigen { exit } { print }')
-        branch=$(git -C "$checkout" tag -l 'v[0-9]*' --sort=-v:refname | head -n 1)
+        # Befunde 46 und 68: eine gescheiterte Tagliste ist nicht gemessen; es zählen nur Tags der Form v<Zahl>.<Zahl>.<Zahl> wie im Sammler
+        # (fassung_messen), eine Vorabversion ist keine neuere; fehlt der eigene Tag, ist der Abstand nicht gemessen statt «alle neuer».
+        tags=$(git -C "$checkout" tag -l 'v[0-9]*' --sort=-v:refname 2>/dev/null) || { fehler "Tagliste in $checkout nicht lesbar"; continue; }
+        tags=$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
+        printf '%s\n' "$tags" | grep -qxF "v$version" || { fehler "eigener Tag v$version fehlt in der Tagliste von $checkout"; continue; }
+        neuere=$(printf '%s\n' "$tags" | awk -v eigen="v$version" '$0 == eigen { exit } { print }')
+        branch=$(printf '%s\n' "$tags" | head -n 1)
         [ -n "$branch" ] || { fehler "kein Release-Tag v* in $checkout"; continue; }
         kopf=$(git -C "$checkout" rev-parse --short "$branch^{commit}" 2>/dev/null) || { fehler "Release-Tag $branch in $checkout nicht lesbar"; continue; }
         hinter=$(printf '%s' "$neuere" | grep -c . || true); bild=$hinter
@@ -108,11 +118,19 @@ done
 python3 - "$ZIEL" "$mess" "$tmp" <<'PY' || { rm -f "$tmp" "$mess"; exit 1; }
 import json, sys
 ziel, mess, tmp = sys.argv[1:]
+# Befund 58: scheitert das Lesen des alten Stands, bleibt der Fehler sichtbar, im Log und in jedem Eintrag, der ihn gebraucht hätte.
+lesefehler = None
 try:
     alt = json.load(open(ziel))
-    alt = alt if isinstance(alt, dict) else {}
-except (OSError, ValueError):
+    if not isinstance(alt, dict):
+        alt, lesefehler = {}, f"alter Stand in deploy.json unlesbar ({type(alt).__name__}, kein Objekt)"
+except FileNotFoundError:
     alt = {}
+except (OSError, ValueError) as e:
+    alt, lesefehler = {}, f"alter Stand in deploy.json unlesbar ({type(e).__name__})"
+if lesefehler:
+    print(lesefehler, file=sys.stderr)
+gleich_repo = lambda a, b: isinstance(a, str) and isinstance(b, str) and a.strip().casefold() == b.strip().casefold()
 neu = {}
 for z in open(mess, encoding="utf-8").read().splitlines():
     name, art, repo, *rest = z.split("\t")
@@ -121,11 +139,13 @@ for z in open(mess, encoding="utf-8").read().splitlines():
         neu[name] = {"repo": repo, "tag": tag, "origin_main": kopf, "branch": branch, "hinter": int(hinter), "bildrelevant": int(bild),
                      "gleich": gleich == "1", "commits": json.loads(commits), "gemessen": gemessen, **({"neuer": neuer} if neuer else {})}
     else:
-        frueher = alt.get(name) if isinstance(alt.get(name), dict) else {}
-        neu[name] = {**{k: v for k, v in frueher.items() if k != "fehler"}, "repo": repo or frueher.get("repo"), "fehler": rest[0]}
+        # Befund 44: der alte Stand gilt nur für dasselbe Repo; ein Dienst, der jetzt auf ein anderes zeigt, trägt nichts vom früheren.
+        frueher = alt.get(name) if isinstance(alt.get(name), dict) and gleich_repo(alt[name].get("repo"), repo) else {}
+        neu[name] = {**{k: v for k, v in frueher.items() if k != "fehler"}, "repo": repo or frueher.get("repo"),
+                     "fehler": rest[0] + (f"; {lesefehler}" if lesefehler else "")}
 json.dump(neu, open(tmp, "w"), ensure_ascii=False, indent=1)
 PY
 rm -f "$mess"
-chmod 644 "$tmp"
-mv "$tmp" "$ZIEL"
+# Befund 43: chmod und mv geprüft; scheitert eines, bleibt der alte Stand, und der Lauf endet mit Exit 1, der Timer zeigt ihn als gescheitert.
+chmod 644 "$tmp" && mv "$tmp" "$ZIEL" || { rm -f "$tmp"; echo "deploy.json nicht geschrieben ($ZIEL)" >&2; exit 1; }
 cat "$ZIEL"

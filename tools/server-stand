@@ -32,6 +32,8 @@ from zoneinfo import ZoneInfo
 VOLUME = os.environ.get("GITPULS_VOLUME") or "gitpuls-daten"
 ZIEL = os.environ.get("GITPULS_SERVER_ZIEL") or f"/var/lib/docker/volumes/{VOLUME}/_data/server.json"
 DIENSTE = os.environ.get("GITPULS_DIENSTE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "dienste.json")
+# Bestandsaudit 20.12.2026, Befund 76: deploy.json dort, wo tools/deploy-stand.sh sie schreibt, mit derselben Variable und Vorgabe
+DEPLOY_ZIEL = os.environ.get("GITPULS_DEPLOY_ZIEL") or f"/var/lib/docker/volumes/{VOLUME}/_data/deploy.json"
 PRODUKT = os.environ.get("GITPULS_PRODUKT", "")
 EIGENE = "gitpuls-server"   # die Timer-Unit dieses Skripts (deploy/gitpuls-server.timer)
 KETTEN = ("INPUT", "DOCKER-USER")
@@ -104,7 +106,10 @@ def lauf_auswerten(d):
         raise Ungemessen("Laufstatus: fertig und gesamt müssen ganze Zahlen sein")
     if not all(isinstance(d.get(k), list) and all(isinstance(x, str) for x in d[k]) for k in LAUF_LISTEN):
         raise Ungemessen("Laufstatus: " + ", ".join(LAUF_LISTEN) + " müssen Listen von Texten sein")
-    return {"ergebnis": d["ergebnis"], "betroffen": len({x for k in LAUF_LISTEN for x in d[k]}), "gesamt": d["gesamt"]}
+    betroffen = len({x for k in LAUF_LISTEN for x in d[k]})
+    if betroffen > d["gesamt"]:   # Bestandsaudit 20.12.2026, Befund 54: mehr betroffene Sites als gesamt ist keine Messung
+        raise Ungemessen("Laufstatus: mehr betroffene Sites als gesamt")
+    return {"ergebnis": d["ergebnis"], "betroffen": betroffen, "gesamt": d["gesamt"]}
 
 
 def lauf_status(url, oeffnen=None):
@@ -156,6 +161,17 @@ def grund(e):
         erste = (text.strip().splitlines() or [""])[0][:160]
         return f"{' '.join(map(str, e.cmd[:2]))}: Exit {e.returncode}" + (f", {erste}" if erste else "")
     return str(e) if isinstance(e, Ungemessen) else f"{type(e).__name__}: {e}"
+
+
+def unit_zustand(befehl, unit, bekannt):
+    """systemctl is-active oder is-enabled für eine Unit; nur ein bekannter Zustand ist eine Messung (Bestandsaudit 20.12.2026, Befund 18). Eine
+    leere oder fremde Antwort, etwa bei verweigertem Zugriff auf den Bus, ist nicht gemessen, mit dem Grund aus stderr; vorher hiess sie
+    «nicht aktiv»."""
+    r = subprocess.run(["systemctl", befehl, unit], capture_output=True, text=True, timeout=FRIST_S)
+    aus = r.stdout.strip()
+    if aus not in bekannt:
+        raise Ungemessen(f"systemctl {befehl} {unit}: " + ((getattr(r, "stderr", "") or "").strip().splitlines() or [aus or f"Exit {getattr(r, 'returncode', '?')}"])[0][:160])
+    return aus
 
 
 def messung(schluessel, fn, *args):
@@ -311,40 +327,50 @@ def firewall(boot):
         UNGEMESSEN["firewall.nftables"] = "nftables-Regeln wertet v1 nicht aus"
         return {"art": "nftables", "ufw": ufw, "familien": {}, "nicht_gemessen": [], "persistent": persistent, "wie_gespeichert": None, "tabellen": {},
                 "gespeichert_utc": None, "seit_neustart": False}
-    familien, gleich, gespeichert, nicht_gemessen, vorhanden, je_tabelle = {}, True, None, [], False, {}
+    # Bestandsaudit 20.12.2026, Befund 20: «wie gespeichert» ist nur gleich, wenn jede Familie gemessen und ihre gespeicherten Regeln lesbar sind;
+    # eine gemessene Abweichung bleibt Abweichung, sonst heisst eine nicht gemessene Familie oder eine unlesbare Regeldatei nicht gemessen.
+    familien, abweichung, ungewiss, gespeichert, nicht_gemessen, vorhanden, je_tabelle = {}, False, False, None, [], False, {}
     for name, befehl, datei in FAMILIEN:
         text = messung(f"firewall.{name}", lauf, befehl)
         if text is None:
             # Seit 03.10.2026 (Codex-Audit) als nicht gemessen geführt und auf der Seite eine Abweichung; vorher fiel die Familie still
             # weg, und die übrige bestimmte allein «wie gespeichert».
             nicht_gemessen.append(name)
+            ungewiss = True
+            for tab in NAT_RAW:
+                je_tabelle.setdefault(tab, {})[name] = None
             continue
         familien[name] = {k: len(v) for k, v in regeln(text).items()}
         vorhanden = vorhanden or os.path.exists(datei)
         try:
             gesp_text = open(datei).read()
-            gleich = regelsatz(gesp_text) == regelsatz(text) and gleich
+            abweichung = abweichung or regelsatz(gesp_text) != regelsatz(text)
             gespeichert = max(gespeichert or 0, os.path.getmtime(datei))
-        except OSError:
-            gesp_text, gleich = None, False
+        except FileNotFoundError:   # nichts gespeichert: der laufende Stand überlebt keinen Neustart, das bleibt eine Abweichung
+            gesp_text, abweichung = None, True
+        except OSError as e:   # vorhanden, aber unlesbar: nicht gemessen, keine Abweichung
+            gesp_text, ungewiss = None, True
+            UNGEMESSEN["firewall.gespeichert"] = f"{datei}: {grund(e)}"
         for tab in NAT_RAW:   # je Tabelle und Familie: True gleich, False weicht ab, None ohne lesbare Regeldatei
             je_tabelle.setdefault(tab, {})[name] = None if gesp_text is None else regelsatz(gesp_text, tab) == regelsatz(text, tab)
     gesp = datetime.fromtimestamp(gespeichert, timezone.utc) if gespeichert else None
-    wie = (bool(familien) and gleich) if vorhanden or persistent is not None else None
-    if wie is None:
-        UNGEMESSEN["firewall.gespeichert"] = f"weder netfilter-persistent noch {', '.join(d for _, _, d in FAMILIEN)}"
+    wie = (False if abweichung else None if ungewiss or not familien else True) if vorhanden or persistent is not None else None
+    if wie is None and "firewall.gespeichert" not in UNGEMESSEN:
+        UNGEMESSEN["firewall.gespeichert"] = (f"weder netfilter-persistent noch {', '.join(d for _, _, d in FAMILIEN)}" if not (vorhanden or persistent is not None)
+                                              else "nicht jede Familie gemessen")
     return {"art": "ufw" if ufw and ufw != "inactive" else "iptables" if familien or nicht_gemessen else "keine",
             "ufw": ufw, "familien": familien, "nicht_gemessen": nicht_gemessen, "persistent": persistent,
             "wie_gespeichert": wie, "tabellen": je_tabelle,
             "gespeichert_utc": iso(gesp) if gesp else None,
-            "seit_neustart": bool(gesp and boot) and gleich and gesp < boot}
+            "seit_neustart": bool(gesp and boot) and wie is True and gesp < boot}
 
 
 def netfilter_persistent():
     """enabled heisst True, ein anderer Zustand der Unit False; kennt systemd sie nicht (not-found, gemessen auf Ubuntu 24.04 mit ufw), ist
     iptables-persistent nicht der Weg dieses Hosts."""
-    aus = subprocess.run(["systemctl", "is-enabled", "netfilter-persistent"], capture_output=True, text=True, timeout=FRIST_S).stdout.strip()
-    if aus in ("", "not-found"):
+    aus = unit_zustand("is-enabled", "netfilter-persistent", ("enabled", "enabled-runtime", "disabled", "static", "masked", "masked-runtime", "indirect",
+                                                              "generated", "transient", "alias", "linked", "linked-runtime", "not-found"))
+    if aus == "not-found":
         raise Ungemessen("netfilter-persistent nicht installiert")
     return aus == "enabled"
 
@@ -356,15 +382,16 @@ def container(name):
     leer = {"name": name, "seit_utc": None, "bild": None, "neustarts": None, "gesund": None}
     try:
         j = json.loads(lauf("docker", "inspect", name))[0]
+        st = j["State"]
+        return {"name": name, "status": st["Status"], "seit_utc": st["StartedAt"][:19] + "Z", "bild": j["Config"]["Image"],
+                "neustarts": j["RestartCount"], "gesund": (st.get("Health") or {}).get("Status")}
     except subprocess.CalledProcessError as e:
         if re.search(r"no such (object|container)", f"{e.stderr} {e.stdout}", re.I):
             return {**leer, "status": "fehlt"}
         return {**leer, "status": "ungemessen", "grund": grund(e)}
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
+        # Befund 17: eine Antwort in anderer Form trifft nur diesen Container, die übrigen Einheiten laufen
         return {**leer, "status": "ungemessen", "grund": grund(e)}
-    st = j["State"]
-    return {"name": name, "status": st["Status"], "seit_utc": st["StartedAt"][:19] + "Z", "bild": j["Config"]["Image"],
-            "neustarts": j["RestartCount"], "gesund": (st.get("Health") or {}).get("Status")}
 
 
 def timer(unit):
@@ -376,13 +403,19 @@ def timer(unit):
         if t.get("LoadState") != "loaded":
             return {"unit": unit, "status": "fehlt"}
         s = show(unit + ".service", "Result", "ExecMainStatus", "ExecMainStartTimestamp", "ExecMainExitTimestamp", "ActiveState")
-    except (OSError, subprocess.SubprocessError) as e:
+        # Befund 15: ohne Result oder ExecMainStatus ist der letzte Lauf nicht gemessen, nie «sauber mit Exit 0»; Befund 17: ein Exit, der keine
+        # ganze Zahl ist, trifft nur diesen Timer.
+        fehlt = [k for k in ("Result", "ExecMainStatus") if not (s.get(k) or "").strip()]
+        if fehlt and unit != EIGENE:
+            raise Ungemessen(f"{unit}.service ohne {' und '.join(fehlt)}")
+        exit_ = int(s.get("ExecMainStatus") or 0)
+    except (OSError, subprocess.SubprocessError, ValueError, Ungemessen) as e:
         return {"unit": unit, "status": "ungemessen", "grund": grund(e)}
     # Im Moment des Auslösens ist NextElapseUSecRealtime leer (gemessen 08.09.2026 05:10:07, ein Dienst-Timer und
     # gitpuls-server gleichzeitig mit dem Timer); TimersCalendar trägt next_elapse trotzdem.
     m = re.search(r"next_elapse=([^}]+?)\s*}", t.get("TimersCalendar", ""))
     aus = {"unit": unit, "timer_aktiv": t.get("ActiveState"), "status": s.get("ActiveState"), "gestartet_utc": zeit(s.get("ExecMainStartTimestamp")),
-           "letzter_utc": zeit(s.get("ExecMainExitTimestamp")), "ergebnis": s.get("Result"), "exit": int(s.get("ExecMainStatus") or 0),
+           "letzter_utc": zeit(s.get("ExecMainExitTimestamp")), "ergebnis": s.get("Result"), "exit": exit_,
            "naechster_utc": zeit(t.get("NextElapseUSecRealtime")) or (zeit(m.group(1)) if m else None)}
     if unit == EIGENE:   # misst sich selbst beim Laufen: die geschriebene Datei IST der erfolgreiche Lauf; timer_aktiv bleibt gemessen
         aus.update(status="inactive", letzter_utc=iso(datetime.now(timezone.utc)), ergebnis="success", exit=0)
@@ -441,21 +474,29 @@ def pakete(osr):
     codename=${distro_codename} des VPS aber nicht (gemessen 10.10.2026). Das Muster endet nicht am Zeilenende: apt hängt der Klammer bei
     manchen Paketen eine Abhängigkeitsliste an («(3.0.3 Debian:13.7/stable [amd64]) []», gemessen 05.11.2026 an apt-utils), die Quelle galt
     dann als «unbekannt» und damit als von Hand zu ziehen."""
-    quellen, je_quelle = {}, {}
-    for z in lauf("apt-get", "-s", "upgrade").splitlines():
+    ausgabe = lauf("apt-get", "-s", "upgrade")
+    if not ausgabe.strip():   # Befund 18: ohne jede Ausgabe ist nichts gemessen, nie «keine offen»
+        raise Ungemessen("apt-get -s upgrade ohne Ausgabe")
+    je_paket = []
+    for z in ausgabe.splitlines():
         if z.startswith("Inst "):
             m = re.search(r"\(\S+ (.+?) \[[^\]]*\]\)", z)
-            herkunft = [x.strip() for x in m.group(1).split(", ")] if m else ["unbekannt"]
-            q = re.sub(r":[^/:]+/", ":", herkunft[0])   # «Debian:13.6/stable» -> «Debian:stable»
-            quellen[q] = quellen.get(q, 0) + 1
-            je_quelle.setdefault(q, set()).update(herkunft)
-    auto = messung("pakete_auto", deckung, je_quelle, osr) if je_quelle else {}
-    return quellen, auto or {}
+            je_paket.append([x.strip() for x in m.group(1).split(", ")] if m else ["unbekannt"])
+    gedeckt = messung("pakete_auto", deckung, {h for hs in je_paket for h in hs}, osr) if je_paket else {}
+    # Befund 19: ein Paket mit mehreren Quellen zählt unter der ersten Quelle, die der Automatismus nicht deckt, sonst unter der ersten nach
+    # Namen; die Reihenfolge der Angaben in apt ändert nichts. Vorher zählte es unter der ersten Angabe, und deren übrige Pakete galten mit.
+    quellen, auto = {}, {}
+    for hs in je_paket:
+        offen = sorted(h for h in hs if not (gedeckt or {}).get(h))
+        q = re.sub(r":[^/:]+/", ":", (offen or sorted(hs))[0])   # «Debian:13.6/stable» -> «Debian:stable»
+        quellen[q] = quellen.get(q, 0) + 1
+        if gedeckt is not None:
+            auto[q] = auto.get(q, True) and not offen
+    return quellen, auto
 
 
-def deckung(je_quelle, osr):
-    """Je Quelle True, wenn jede ihrer Herkunftsangaben einen gedeckten Release hat; eine Angabe ohne Release in apt-cache policy ist
-    nicht gedeckt."""
+def deckung(herkuenfte, osr):
+    """Je Herkunftsangabe True, wenn sie einen gedeckten Release hat; eine Angabe ohne Release in apt-cache policy ist nicht gedeckt."""
     _, listen = apt_config()
     muster, herkunft = listen.get("Unattended-Upgrade::Origins-Pattern", []), listen.get("Unattended-Upgrade::Allowed-Origins", [])
     ersatz = {"distro_id": (osr.get("ID") or "").strip('"').capitalize(), "distro_codename": (osr.get("VERSION_CODENAME") or "").strip('"')}
@@ -463,15 +504,14 @@ def deckung(je_quelle, osr):
     def rel_str(r):   # wie apt sie in die Klammer schreibt: Label, dann Version/Archiv, Archiv oder der Host
         kopf = r.get("l") or r.get("o") or ""
         return {f"{kopf}:{r['v']}/{r['a']}" if r.get("v") and r.get("a") else f"{kopf}:{r.get('a') or r.get('n') or r['site']}"}
-    gedeckt = {h: any(erlaubt(r, muster, herkunft, ersatz) for r in rels if h in rel_str(r)) for hs in je_quelle.values() for h in hs}
-    return {q: all(gedeckt[h] for h in hs) for q, hs in je_quelle.items()}
+    return {h: any(erlaubt(r, muster, herkunft, ersatz) for r in rels if h in rel_str(r)) for h in herkuenfte}
 
 
 def automatik():
     """unattended-upgrades gilt als aktiv, wenn sein Dienst läuft und APT::Periodic::Unattended-Upgrade gesetzt ist (10.10.2026, Audit S12);
     vorher reichte «enabled», das nichts darüber sagt, ob er gerade läuft."""
     werte, _ = apt_config()
-    dienst = subprocess.run(["systemctl", "is-active", "unattended-upgrades"], capture_output=True, text=True, timeout=FRIST_S).stdout.strip()
+    dienst = unit_zustand("is-active", "unattended-upgrades", ("active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance"))
     return dienst == "active" and werte.get("APT::Periodic::Unattended-Upgrade", "0") not in ("", "0")
 
 
@@ -500,7 +540,7 @@ def deploy_lesen():
     """deploy.json von tools/deploy-stand.sh: (Einträge je Dienstname, Fehler). Fehlt die Datei, gibt es noch keinen Stand (None je Dienst);
     ist sie unlesbar oder kein Objekt, trägt jeder Dienst den Grund (Codex-Audit 11.10.2026), statt als «nicht gemessen» ohne Grund zu
     erscheinen. Seit 11.10.2026 je Dienst, nicht je Repo (Befund 9): zwei Dienste eines Repos überschrieben sich gegenseitig."""
-    pfad = os.path.join(os.path.dirname(ZIEL), "deploy.json")
+    pfad = DEPLOY_ZIEL
     try:
         d = json.load(open(pfad))
     except FileNotFoundError:

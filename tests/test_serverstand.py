@@ -177,7 +177,8 @@ def deploy_lauf():
     subprocess.run(["sh", os.path.join(werk, "tools", "deploy-stand.sh")], check=True, capture_output=True,
                    env={**os.environ, "PATH": os.path.join(werk, "bin") + os.pathsep + os.environ["PATH"], "GITPULS_DEPLOY_ZIEL": ziel})
     return json.load(open(ziel))
-alt_eintrag = {"tag": "aaa1111", "origin_main": "bbb2222", "hinter": 1, "bildrelevant": 1, "commits": [], "gemessen": "2026-10-01T10:00:00+02:00"}
+# mit Repo wie jeder Eintrag seit 11.10.2026: ein alter Stand gilt nur für dasselbe Repo (Bestandsaudit 20.12.2026, Befund 44)
+alt_eintrag = {"repo": "fernwerk-studio/a", "tag": "aaa1111", "origin_main": "bbb2222", "hinter": 1, "bildrelevant": 1, "commits": [], "gemessen": "2026-10-01T10:00:00+02:00"}
 json.dump({"fernwerk-studio/a": alt_eintrag}, open(ziel, "w"))
 dienste(("fernwerk-studio/a", "a-1", "/srv/ohnenetz"), ("fernwerk-studio/b", "kaputt-1", "/srv/b"), ("fernwerk-studio/c", "c-1", "/srv/c"))
 d = deploy_lauf()

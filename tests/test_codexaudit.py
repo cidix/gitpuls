@@ -269,6 +269,7 @@ def c9():
     assert dj["Produktion"]["hinter"] == 3 and dj["Staging"]["hinter"] == 0 and dj["Produktion"]["repo"] == "o/x", dj
     ss = serverstand()
     ss.ZIEL = str(werk / "server.json")
+    ss.DEPLOY_ZIEL = str(ziel)   # dort, wo deploy-stand schreibt (Bestandsaudit Befund 76)
     ss.DIENSTE = str(tab)
     os.environ["GITPULS_DIENSTE"] = str(tab)
     d = ss.messen()
@@ -522,6 +523,7 @@ def c13():
                        ({"tag": "abc1234", "origin_main": "abc1234", "hinter": 0, "bildrelevant": 0, "gleich": True}, True),
                        ({"tag": "abc1234def", "origin_main": "abc1234", "hinter": 0, "bildrelevant": 0}, True)):
         s["dienste"][2]["deploy"] = {**dp, "commits": [], "gemessen": iso(jetzt), "branch": "main"}
+        web.DEPLOY.write_text(json.dumps({s["dienste"][2]["name"]: s["dienste"][2]["deploy"]}))   # die Serverzone liest deploy.json (Befund 45)
         with web.gilt("de"):
             h = web.server_dienste_block(s, jetzt)
         teil = h[h.index("gitpuls-gitpuls-1"):]

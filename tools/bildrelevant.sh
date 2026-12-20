@@ -14,8 +14,11 @@ set -euo pipefail
 checkout=$1; von=$2; bis=$3
 # Die Pfade als Array, je ein Argument (Codex-Audit 11.10.2026): unquotiert zerfiel ein Name mit Leerzeichen, und * oder ? wurden zu Dateinamen.
 dockerfile=$(git -C "$checkout" show "$bis:Dockerfile")
+# Die Quellen in einer Befehlsersetzung (Bestandsaudit 20.12.2026, Befund 67): scheitert awk, endet das Skript mit set -e; aus einer
+# Prozessersetzung kam vorher keine Rückgabe an, und gezählt wurde still nur das Dockerfile.
+quellen=$(printf '%s\n' "$dockerfile" | awk -f "$(dirname "$0")/copy-quellen.awk")
 pfade=()
-while IFS= read -r p; do pfade+=("$p"); done < <(printf '%s\n' "$dockerfile" | awk -f "$(dirname "$0")/copy-quellen.awk")
+while IFS= read -r p; do if [ -n "$p" ]; then pfade+=("$p"); fi; done <<< "$quellen"
 if [ "${4:-}" = --log ]; then
     git -C "$checkout" log -n 20 --format='%h%x09%s' "$von..$bis" -- Dockerfile ${pfade[@]+"${pfade[@]}"}
     exit 0

@@ -33,6 +33,8 @@ for d_ in beispiel["dienste"]:   # ein Deploy-Stand gilt seit 10.10.2026 nach zw
     if d_.get("deploy"):
         d_["deploy"]["gemessen"] = web.iso_utc(jetzt)
 web.SERVER.write_text(json.dumps(beispiel))
+# die Serverzone liest den Deploy-Stand seit Bestandsaudit Befund 45 aus deploy.json, derselben Datei wie der Handlungsbedarf
+web.DEPLOY.write_text(json.dumps({d_["name"]: {**d_["deploy"], "repo": d_.get("repo")} for d_ in beispiel["dienste"] if d_.get("deploy")}))
 s = seite()
 for wort in ("Kundenseite", "Preisbeobachter", "gitpuls", "Trainingslog", "Beispiel-VPS 2 vCPU",
              ">Arbeitsspeicher</span><span>32%, 1.3 von 4.1 GB<span class=\"fbalken\"",

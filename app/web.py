@@ -943,8 +943,10 @@ def deploy_alter_s(d, jetzt):
 def deploy_stand(d):
     """Ein Eintrag aus deploy.json mit einem gelungenen Stand: tag, origin_main und branch als Text, hinter und bildrelevant als ganze Zahl,
     commits als Liste. Sonst False; der Eintrag gilt dann als nicht gemessen (Typprüfung, Codex-Audit 11.10.2026)."""
-    zahl_ = lambda v: isinstance(v, int) and not isinstance(v, bool)
-    return (isinstance(d, dict) and isinstance(d.get("tag"), str) and isinstance(d.get("origin_main"), str) and zahl_(d.get("hinter"))
+    # Bestandsaudit 20.12.2026, Befund 62: leere Kennungen und ein negativer Rückstand sind keine Messung.
+    zahl_ = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    kennung = lambda v: isinstance(v, str) and bool(v.strip())
+    return (isinstance(d, dict) and kennung(d.get("tag")) and kennung(d.get("origin_main")) and zahl_(d.get("hinter"))
             and zahl_(d.get("bildrelevant")) and isinstance(d.get("commits", []), list) and isinstance(d.get("branch", ""), (str, type(None))))
 
 
@@ -1701,7 +1703,8 @@ def lauf_ergebnis(d):
     if lauf_ is None or (isinstance(lauf_, dict) and (lauf_.get("aktiv") is True or lauf_.get("ergebnis") in ("fertig", "übersprungen", "abgebrochen"))):
         return None
     if isinstance(lauf_, dict) and lauf_.get("ergebnis") == "unvollständig" and all(
-            isinstance(lauf_.get(k), int) and not isinstance(lauf_.get(k), bool) for k in ("betroffen", "gesamt")):
+            isinstance(lauf_.get(k), int) and not isinstance(lauf_.get(k), bool) and lauf_[k] >= 0 for k in ("betroffen", "gesamt")) \
+            and lauf_["betroffen"] <= lauf_["gesamt"]:   # Befund 54: mehr betroffene Sites als gesamt ist nicht gemessen
         return ("unvollständig", lauf_["betroffen"], lauf_["gesamt"])
     grund_ = lauf_.get("grund") if isinstance(lauf_, dict) else None
     return ("nicht gemessen", grund_ if isinstance(grund_, str) else "")
@@ -1743,10 +1746,14 @@ def server_lage(s):
     if s["zustand"].get("neustart_noetig"):
         gr = neustart_grund(s["zustand"])
         ab.append(t("sl.neustart_noetig", *gr) if gr else t("sl.neustart_ohne_grund"))
+    # Befund 16: eine Diensttabelle, die tools/server-stand nicht lesen konnte, ist eine Abweichung, nie «alle 0 Dienste laufen».
+    ungemessen = s.get("ungemessen") if isinstance(s.get("ungemessen"), dict) else {}
+    if not alle and "dienste" in ungemessen:
+        ab.append(t("sv.dienste_ungemessen", ungemessen["dienste"]))
     n = len(alle)
     laufen = sum(1 for d in s["dienste"] if all(c["status"] == "running" for c in d["container"]))
     rest = []
-    if laufen == n or laufen:
+    if n and (laufen == n or laufen):
         rest.append(t("sl.laufen", laufen == n, laufen, n, bool(ab)))
     offen = sum(1 for d in s["dienste"] for tm_ in d["timer"] if tm_.get("status") not in ("fehlt", "ungemessen", "activating", "active") and not tm_.get("letzter_utc"))
     if offen:   # nach einem Host-Neustart: systemd kennt keine Zeiten mehr, das ist kein Exit 0
@@ -1893,6 +1900,11 @@ def server_dienste_block(s, jetzt):
     heute = jetzt.astimezone(TZ).date()
     boot = boot_von(s)
     neustart_txt = uhr(iso_utc(boot.astimezone(timezone.utc)), heute) if boot else t("dn.nicht_gemessen")
+    # Befund 45: der Deploy-Stand kommt aus deploy.json, derselben Datei wie im Handlungsbedarf, nicht aus der Kopie in server.json.
+    deploy, deploy_fehler = deploy_lesen()
+    def deploy_von(d):
+        dp = deploy.get(d["name"])
+        return {"fehler": deploy_fehler} if dp is None and deploy_fehler and deploy_fehler != t("dn.nicht_gemessen") else dp
     PRUEFEN = t("dn.pruefen")
     ng = lambda x: f'<span class="muted" title="{html.escape(x.get("grund") or "")}">{t("dn.nicht_gemessen")}</span>'
     def zeile(d):
@@ -1977,7 +1989,7 @@ def server_dienste_block(s, jetzt):
             det.append(f'<div class="dz"><span class="dk">{t("dn.ergebnis_k")}</span>'
                        + (f'<span class="glut">{t("dn.unvollstaendig", fmt.zahl(le[1]), fmt.zahl(le[2]))}</span>' if le[0] == "unvollständig"
                           else f'<span>{ng({"grund": le[1]})}</span>') + '</div>')
-        dp = d.get("deploy")
+        dp = deploy_von(d)
         alter = deploy_alter_s(dp, jetzt)
         if not deploy_stand(dp):
             fehler_ = dp.get("fehler") if isinstance(dp, dict) else None

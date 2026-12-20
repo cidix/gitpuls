@@ -43,7 +43,9 @@ schild=$(docker inspect "$BEHAELTER" --format '{{.Config.Image}}')
 # öffentlichen Bild, und main ist dem Release voraus: gegen den Arbeitsbaum wäre jede spätere Änderung eine Abweichung. Die Revision
 # kommt aus dem Label org.opencontainers.image.revision (nur eine SHA zählt) oder aus dem Git-Tag v<tag>; ohne beides, beim Bau aus dem
 # Checkout, gilt wie bisher der Checkout.
-rev=$(docker inspect "$BEHAELTER" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)
+# Ein gescheiterter Labelabruf ist kein fehlendes Label (Bestandsaudit 20.12.2026, wie Befund 68 in tools/deploy-stand.sh): kein Beleg.
+rev=$(docker inspect "$BEHAELTER" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null) \
+    || { echo "Ergebnis : KEIN BELEG — Label org.opencontainers.image.revision von $BEHAELTER nicht lesbar."; exit 2; }
 case $rev in *[!0-9a-f]*) rev=;; esac
 herkunft="Label org.opencontainers.image.revision"
 if [ -z "$rev" ] && rev=$(git -C "$REPO" rev-parse --verify -q "v${schild##*:}^{commit}"); then herkunft="Tag v${schild##*:}"; fi
@@ -58,8 +60,10 @@ else
     stand=$REPO
 fi
 
+# Die Quellen in einer Befehlsersetzung (wie Befund 67 in tools/bildrelevant.sh): scheitert awk, endet die Probe mit set -e.
+quellen=$(awk -f "$REPO/tools/copy-quellen.awk" "$stand/Dockerfile")
 PFADE=()
-while IFS= read -r p; do PFADE+=("$p"); done < <(awk -f "$REPO/tools/copy-quellen.awk" "$stand/Dockerfile")
+while IFS= read -r p; do if [ -n "$p" ]; then PFADE+=("$p"); fi; done <<< "$quellen"
 [ "${#PFADE[@]}" -gt 0 ] || { echo "Keine COPY-Zeile im Dockerfile gefunden."; exit 3; }
 
 # Alle regulären Dateien, nicht nur Python. `__pycache__` bleibt draussen: es

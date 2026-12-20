@@ -352,12 +352,13 @@ def s14():
     s["erhoben_utc"] = iso(jetzt)
     dp = {"tag": "abc1234", "origin_main": "abc1234", "hinter": 0, "bildrelevant": 0, "commits": [], "gemessen": iso(jetzt - timedelta(hours=3))}
     s["dienste"][2]["deploy"] = dp
+    # die Serverzone liest seit Befund 45 deploy.json wie der Handlungsbedarf, nicht die Kopie in server.json
+    web.DEPLOY.write_text(json.dumps({s["dienste"][2]["name"]: {**dp, "repo": s["dienste"][2]["repo"]}}))   # je Dienst seit 11.10.2026
     with web.gilt("de"):
         h = web.server_dienste_block(s, jetzt)
     teil = h[h.index("gitpuls-gitpuls-1"):]
     assert "veraltet" in teil[:teil.index("</details>")], teil[:600]
     web.SERVER.write_text(json.dumps(s))
-    web.DEPLOY.write_text(json.dumps({s["dienste"][2]["name"]: {**dp, "repo": s["dienste"][2]["repo"]}}))   # je Dienst seit 11.10.2026
     c = db.verbinden(schreibend=True)
     repo_zeile(c, s["dienste"][2]["repo"])
     c.commit(); c.close()
@@ -714,7 +715,7 @@ def o2():
         h = web.seite()
         assert 'class="blockfehler' not in h and "Serverstand nicht lesbar" in h, (wurzel, re.findall(r'data-block="([^"]+)"', h))
     ss = serverstand()
-    ss.ZIEL = str(web.SERVER)
+    ss.DEPLOY_ZIEL = str(web.DEPLOY)   # seit Befund 76 dort, wo deploy-stand schreibt
     eintraege, fehler = ss.deploy_lesen()
     assert eintraege == {} and "kein Objekt" in fehler, fehler
 
@@ -850,6 +851,252 @@ def version_probe():
     r = subprocess.run(["bash", str(repo / "deploy" / "ausrollprobe.sh"), str(repo), "b"], capture_output=True, text=True,
                        env={**os.environ, "PATH": str(werk / "bin") + os.pathsep + os.environ["PATH"]})
     assert r.returncode == 1 and "ABWEICHUNG" in r.stdout, (r.stdout, r.stderr[-300:])
+
+
+
+# Bestandsaudit 20.12.2026 über d66bcd0, Klasse F: tools/server-stand, tools/deploy-stand.sh, tools/bildrelevant.sh. Je Befund eine Prüfung «baNN»,
+# rot auf d66bcd0. Die Shell-Skripte laufen mit Attrappen für docker, git und systemctl im PATH, nie gegen den VPS und nie über ssh.
+
+def ba_deploy(dienste, docker, git, alt=None, **mehr_bin):
+    """tools/deploy-stand.sh mit nachgebauten Befehlen; liefert (Ergebnis des Laufs, deploy.json oder None)."""
+    werk = tempfile.mkdtemp()
+    os.makedirs(os.path.join(werk, "tools"))
+    for n in ("deploy-stand.sh", "bildrelevant.sh", "copy-quellen.awk"):
+        shutil.copy(WURZEL / "tools" / n, os.path.join(werk, "tools"))
+    programme(os.path.join(werk, "tools"), **{"bildrelevant.sh": 'case "$4" in --log) printf "abc1234\\tNeu\\n";; *) echo "3 2";; esac\n'})
+    bin_ = programme(os.path.join(werk, "bin"), docker=docker, git=git, **mehr_bin)
+    tabelle = os.path.join(werk, "dienste.json")
+    json.dump({"dienste": dienste}, open(tabelle, "w"))
+    ziel = os.path.join(werk, "deploy.json")
+    if alt is not None:
+        Path(ziel).write_text(alt)
+    r = subprocess.run(["bash", os.path.join(werk, "tools", "deploy-stand.sh")], capture_output=True, text=True,
+                       env={**os.environ, "PATH": bin_ + os.pathsep + os.environ["PATH"], "GITPULS_DEPLOY_ZIEL": ziel, "GITPULS_DIENSTE": tabelle})
+    try:
+        return r, json.load(open(ziel))
+    except (OSError, ValueError):
+        return r, None
+
+
+BA_GIT = ('case "$3" in\n fetch) exit 0;;\n ls-remote) printf "ref: refs/heads/main\\tHEAD\\nabc\\tHEAD\\n";;\n'
+          ' rev-parse) case "$*" in *verify*) echo abc1234abc1234;; *) echo def5678;; esac;;\n tag) printf "%s" "$BA_TAGS";;\nesac\n')
+BA_DOCKER = 'case "$*" in *revision*) echo "";; *image.version*) echo "$BA_VERSION";; *) echo "bild:abc1234";; esac\n'
+BA_DIENST = {"name": "A", "repo": "o/a", "container": ["a-1"], "checkout": "/x"}
+
+
+@pruefung("ba17", "Bestandsaudit 17: jede Antwort je Container und Timer einzeln gefangen, die fehlerhafte Einheit ist nicht gemessen, die übrigen laufen")
+def ba17():
+    ss = serverstand()
+    gut = json.dumps([{"State": {"Status": "running", "StartedAt": "2026-12-20T10:00:00.000Z"}, "Config": {"Image": "bild:1"}, "RestartCount": 0}])
+    ss.lauf = lambda *cmd: "[{}]" if cmd[:3] == ("docker", "inspect", "kaputt") else gut
+    def show(unit, *props):
+        if unit.startswith("t-kaputt") and unit.endswith(".service"):
+            return {"Result": "success", "ExecMainStatus": "kein-exit", "ActiveState": "inactive"}
+        return {"LoadState": "loaded", "ActiveState": "active", "Result": "success", "ExecMainStatus": "0", "ExecMainExitTimestamp": "", "ExecMainStartTimestamp": ""}
+    ss.show = show
+    e = ss.dienst_eintrag(0, {"name": "A", "container": ["kaputt", "gut"], "timer": ["t-kaputt", "t-gut"]}, {}, None)
+    assert [c["status"] for c in e["container"]] == ["ungemessen", "running"], e["container"]
+    assert [t_["status"] for t_ in e["timer"]] == ["ungemessen", "inactive"] or [t_.get("status") for t_ in e["timer"]][0] == "ungemessen", e["timer"]
+
+
+@pruefung("ba15", "Bestandsaudit 15: ein Timer ohne Result oder ExecMainStatus ist nicht gemessen")
+def ba15():
+    ss = serverstand()
+    for fehlt in ("Result", "ExecMainStatus"):
+        def show(unit, *props, fehlt=fehlt):
+            d = {"LoadState": "loaded", "ActiveState": "active", "Result": "success", "ExecMainStatus": "0", "ExecMainExitTimestamp": "", "ExecMainStartTimestamp": ""}
+            if unit.endswith(".service"):
+                d.pop(fehlt)
+            return d
+        ss.show = show
+        t_ = ss.timer("t")
+        assert t_["status"] == "ungemessen" and fehlt in t_.get("grund", ""), (fehlt, t_)
+
+
+@pruefung("ba16", "Bestandsaudit 16: eine unlesbare Diensttabelle ist nicht gemessen samt Titelzahl, nie «Alle 0 Dienste laufen»")
+def ba16():
+    _, web = umgebung()
+    s = beispiel()
+    s.update(erhoben_utc=web.iso_utc(), dienste=[], ungemessen={"dienste": "Diensttabelle ungültig"})
+    with web.gilt("de"):
+        satz, ab = web.server_lage(s)
+    assert "0 Dienste" not in satz and "Alle" not in satz and any("Dienste" in a and "nicht gemessen" in a for a in ab), (satz, ab)
+
+
+@pruefung("ba18", "Bestandsaudit 18: eine leere apt-Ausgabe und eine verweigerte Statusabfrage sind nicht gemessen")
+def ba18():
+    ss = serverstand()
+    ss.lauf = lambda *cmd: ""
+    assert ss.messung("pakete", ss.pakete, {}) is None and "pakete" in ss.UNGEMESSEN, ss.UNGEMESSEN
+    import subprocess as sp
+    ss.lauf = lambda *cmd: APT_CONFIG
+    echt = ss.subprocess.run
+    ss.subprocess.run = lambda *a, **k: sp.CompletedProcess(a[0], 1, stdout="", stderr="Failed to connect to bus: Access denied")
+    try:
+        assert ss.messung("automatik", ss.automatik) is None and "automatik" in ss.UNGEMESSEN, ss.UNGEMESSEN
+    finally:
+        ss.subprocess.run = echt
+
+
+@pruefung("ba19", "Bestandsaudit 19: ein Paket mit mehreren Quellen zählt als von Hand, sobald eine dazu gehört, unabhängig von der Reihenfolge")
+def ba19():
+    ss = serverstand()
+    rein = "Inst bar [1] (2 Debian:13.7/stable [amd64])\n"   # ein zweites, gedecktes Paket derselben Quelle
+    for sim in ("Inst foo [1] (2 Debian:13.7/stable, Docker CE:trixie [amd64])\n", "Inst foo [1] (2 Docker CE:trixie, Debian:13.7/stable [amd64])\n"):
+        ss.lauf = lambda *cmd, sim=sim: {"apt-get": rein + sim, "apt-cache": APT_POLICY, "apt-config": APT_CONFIG}[cmd[0]]
+        quellen, auto = ss.pakete({"ID": "debian", "VERSION_CODENAME": "trixie"})
+        von_hand = sum(n for q, n in quellen.items() if not auto.get(q))
+        assert sum(quellen.values()) == 2 and von_hand == 1, ("genau foo ist von Hand, bar bleibt gedeckt", sim, quellen, auto)
+
+
+@pruefung("ba20", "Bestandsaudit 20: eine nicht gemessene Familie macht den Firewallvergleich nie gleich, unlesbare gespeicherte Regeln heissen nicht gemessen")
+def ba20():
+    ss = serverstand()
+    werk = tempfile.mkdtemp()
+    v4, v6 = os.path.join(werk, "rules.v4"), os.path.join(werk, "rules.v6")
+    Path(v4).write_text(VPS_FILTER)
+    Path(v6).write_text(VPS_FILTER)
+    ss.FAMILIEN = (("IPv4", "iptables-save", v4), ("IPv6", "ip6tables-save", v6))
+    ss.netfilter_persistent = lambda: True
+    ss.shutil.which = lambda n: "/usr/sbin/" + n if n != "ufw" else None
+    def lauf(*cmd):
+        if cmd[0] == "ip6tables-save":
+            raise PermissionError("verweigert")
+        return VPS_FILTER
+    ss.lauf = lauf
+    fw = ss.firewall(None)
+    assert fw["wie_gespeichert"] is not True, ("IPv6 nicht gemessen, der Vergleich ist nicht gleich", fw)
+    ss.lauf = lambda *cmd: VPS_FILTER
+    os.chmod(v6, 0)
+    try:
+        fw = ss.firewall(None)
+    finally:
+        os.chmod(v6, 0o644)
+    assert fw["wie_gespeichert"] is None and all(f.get("IPv6") is None for f in fw["tabellen"].values()), ("unlesbar ist nicht gemessen, keine Abweichung", fw)
+
+
+@pruefung("ba54", "Bestandsaudit 54: mehr betroffene Sites als gesamt ist ungültig")
+def ba54():
+    ss = serverstand()
+    try:
+        ss.lauf_auswerten({"aktiv": False, "ergebnis": "unvollständig", "fertig": 0, "gesamt": 1, "nicht_erreicht": ["a", "b"], "nicht_eingelesen": ["c"], "endpoint_fehlgeschlagen": []})
+        raise AssertionError("3 von 1 galt als gültig")
+    except ss.Ungemessen:
+        pass
+    _, web = umgebung()
+    assert web.lauf_ergebnis({"lauf": {"ergebnis": "unvollständig", "betroffen": 3, "gesamt": 1}})[0] == "nicht gemessen"
+
+
+@pruefung("ba43", "Bestandsaudit 43: deploy-stand prüft chmod und mv, ein Fehler endet mit Exit ungleich 0")
+def ba43():
+    for kaputt in ("mv", "chmod"):
+        r, _ = ba_deploy([BA_DIENST], BA_DOCKER, BA_GIT, alt="{}", **{kaputt: "exit 1\n"})
+        assert r.returncode != 0, (kaputt, r.returncode, r.stdout[-200:], r.stderr[-200:])
+
+
+@pruefung("ba44", "Bestandsaudit 44: ein alter Stand wird nur bei gleichem Repo übernommen")
+def ba44():
+    alt = json.dumps({"A": {"repo": "o/alt", "tag": "alt1234", "origin_main": "x", "hinter": 3, "bildrelevant": 3, "commits": [], "gemessen": "2026-12-01T00:00:00+00:00"}})
+    _, d = ba_deploy([{**BA_DIENST, "repo": "o/neu"}], "exit 1\n", BA_GIT, alt=alt)
+    assert d["A"]["repo"] == "o/neu" and "tag" not in d["A"] and d["A"]["fehler"], d
+
+
+@pruefung("ba45", "Bestandsaudit 45: Serverzone und Handlungsbedarf lesen den Deploy-Stand aus derselben Datei")
+def ba45():
+    _, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    d = s["dienste"][0]
+    d["deploy"] = {"repo": d["repo"], "tag": "alt1111", "origin_main": "x", "branch": "main", "hinter": 5, "bildrelevant": 5, "commits": [], "gemessen": web.iso_utc()}
+    web.SERVER.write_text(json.dumps(s))
+    web.DEPLOY.write_text(json.dumps({d["name"]: {"repo": d["repo"], "tag": "neu2222", "origin_main": "neu2222", "branch": "main", "hinter": 0, "bildrelevant": 0,
+                                                 "gleich": True, "commits": [], "gemessen": web.iso_utc()}}))
+    with web.gilt("de"):
+        h = web.server_dienste_block(s, datetime.now(timezone.utc))
+    assert "neu2222" in h and "alt1111" not in h, h[h.index("Deploy-Stand"):][:300]
+
+
+@pruefung("ba46", "Bestandsaudit 46: fehlt der eigene Tag in der Liste, ist der Stand nicht gemessen; Vorabversionen zählen wie im Sammler nicht")
+def ba46():
+    os.environ["BA_VERSION"] = "2.10.0"
+    try:
+        os.environ["BA_TAGS"] = "v2.11.0-rc1\nv2.10.1\nv2.9.0\n"
+        _, d = ba_deploy([BA_DIENST], BA_DOCKER, BA_GIT)
+        assert d["A"].get("fehler") and "hinter" not in d["A"], ("eigener Tag fehlt", d)
+        os.environ["BA_TAGS"] = "v2.11.0-rc1\nv2.10.0\nv2.9.0\n"
+        _, d = ba_deploy([BA_DIENST], BA_DOCKER, BA_GIT)
+        assert d["A"].get("hinter") == 0 and d["A"].get("gleich") is True, ("eine Vorabversion ist keine neuere", d)
+    finally:
+        os.environ.pop("BA_VERSION"); os.environ.pop("BA_TAGS")
+
+
+@pruefung("ba58", "Bestandsaudit 58: scheitert das Lesen des alten Stands, bleibt dieser Fehler sichtbar")
+def ba58():
+    r, d = ba_deploy([BA_DIENST], "exit 1\n", BA_GIT, alt="{kaputt")
+    assert d and "deploy.json" in d["A"]["fehler"] and "unlesbar" in d["A"]["fehler"], (d, r.stderr[-300:])
+
+
+@pruefung("ba59", "Bestandsaudit 59: Dienstnamen mit Steuerzeichen werden vor dem Tabformat abgewiesen")
+def ba59():
+    os.environ["BA_VERSION"] = ""
+    try:
+        _, d = ba_deploy([{**BA_DIENST, "name": "A\rB"}], BA_DOCKER, BA_GIT)
+    finally:
+        os.environ.pop("BA_VERSION")
+    assert d and not any(ord(z) < 32 for k in d for z in k) and "Eintrag 1" in d and d["Eintrag 1"].get("fehler"), d
+
+
+@pruefung("ba62", "Bestandsaudit 62: deploy.json mit leeren Kennungen oder negativem Rückstand ist nicht gemessen")
+def ba62():
+    db, web = umgebung()
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+    for eintrag in ({"tag": "", "origin_main": "x", "hinter": 1, "bildrelevant": 1}, {"tag": "a", "origin_main": "b", "hinter": -1, "bildrelevant": -1}):
+        web.DEPLOY.write_text(json.dumps({"A": {"repo": "o/a", "branch": "main", "commits": [], "gemessen": web.iso_utc(), **eintrag}}))
+        with db.verbinden() as c:
+            k = web.projekte(c, datetime.now(web.TZ).date(), datetime.now(web.TZ))[0]
+        assert not k["server_befund"] and any(w == "server" for w, _, _ in k["messung"]), (eintrag, k["server_befund"], k["messung"])
+
+
+@pruefung("ba67", "Bestandsaudit 67: ein Fehler der COPY-Auswertung bricht die Zählung ab")
+def ba67():
+    werk = tempfile.mkdtemp()
+    os.makedirs(os.path.join(werk, "tools"))
+    shutil.copy(WURZEL / "tools" / "bildrelevant.sh", os.path.join(werk, "tools"))   # ohne copy-quellen.awk: awk scheitert
+    g = tempfile.mkdtemp()
+    git = lambda *a: git_lauf("-C", g, *a, text=True).stdout.strip()
+    git("init", "-q"); git("config", "user.email", "a@b"); git("config", "user.name", "a")
+    Path(g, "Dockerfile").write_text("FROM x\nCOPY app/ ./app/\n")
+    git("add", "."); git("commit", "-qm", "1")
+    von = git("rev-parse", "HEAD")
+    os.makedirs(os.path.join(g, "app")); Path(g, "app", "x.py").write_text("1"); git("add", "."); git("commit", "-qm", "2")
+    r = subprocess.run(["bash", os.path.join(werk, "tools", "bildrelevant.sh"), g, von, "HEAD"], capture_output=True, text=True)
+    assert r.returncode != 0, ("die Zählung ging ohne COPY-Quellen durch", r.stdout)
+
+
+@pruefung("ba68", "Bestandsaudit 68: ein gescheiterter Labelabruf ist kein fehlendes Label, eine gescheiterte Tagliste ist nicht gemessen")
+def ba68():
+    docker = 'case "$*" in *revision*) exit 1;; *image.version*) echo "";; *) echo "bild:abc1234";; esac\n'
+    _, d = ba_deploy([BA_DIENST], docker, BA_GIT)
+    assert d["A"].get("fehler") and "Label" in d["A"]["fehler"], ("Labelabruf", d)
+    git = BA_GIT.replace(' tag) printf "%s" "$BA_TAGS";;', ' tag) exit 1;;')
+    os.environ["BA_VERSION"] = "2.10.0"
+    try:
+        _, d = ba_deploy([BA_DIENST], BA_DOCKER, git)
+    finally:
+        os.environ.pop("BA_VERSION")
+    assert d["A"].get("fehler") and "hinter" not in d["A"], ("Tagliste", d)
+
+
+@pruefung("ba76", "Bestandsaudit 76: server-stand liest deploy.json dort, wo deploy-stand sie schreibt (GITPULS_DEPLOY_ZIEL)")
+def ba76():
+    werk = tempfile.mkdtemp()
+    ziel = os.path.join(werk, "anderswo", "deploy.json")
+    os.makedirs(os.path.dirname(ziel))
+    Path(ziel).write_text(json.dumps({"A": {"repo": "o/a", "tag": "abc"}}))
+    os.environ.update(GITPULS_DEPLOY_ZIEL=ziel, GITPULS_SERVER_ZIEL=os.path.join(werk, "server.json"))
+    ss = serverstand()
+    assert ss.deploy_lesen() == ({"A": {"repo": "o/a", "tag": "abc"}}, None), ss.deploy_lesen()
 
 
 if __name__ == "__main__":
