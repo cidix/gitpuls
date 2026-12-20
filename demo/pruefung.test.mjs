@@ -34,23 +34,27 @@ test('Gegenprobe: PNG passt nicht zum Manifest, Datei fehlt, Klickpunkt ausserha
   assert.match(ab, /dunkel-1100\.png: ziel ausserhalb/);
 });
 
-test('aufraeumen: fehlt demo/aufnahmen, kommt die alte Fassung zurück; nur eigene Reste werden entfernt', async () => {
+test('aufraeumen: fehlt demo/aufnahmen, kommt die alte Fassung zurück; nur die eigenen Ordner nach exaktem Namen werden entfernt', async () => {
+  // Bestandsaudit 20.12.2026, Befund 42: die eigenen Arbeitsordner heissen genau .aufnahmen-neu und .aufnahmen-alt; ein Ordner, der nur mit
+  // demselben Präfix beginnt, gehört jemand anderem und bleibt.
   const { mkdirSync, readdirSync, readFileSync } = await import('node:fs');
   const { aufraeumen } = await import('./pruefung.mjs');
   const wurzel = mkdtempSync(join(tmpdir(), 'aufraeumen-')), aus = join(wurzel, 'aufnahmen');
+  mkdirSync(join(wurzel, '.aufnahmen-alt'));
+  writeFileSync(join(wurzel, '.aufnahmen-alt', 'manifest.json'), 'alt');
+  mkdirSync(join(wurzel, '.aufnahmen-neu'));
+  mkdirSync(join(wurzel, '.aufnahmen-neu-fremd'));
   mkdirSync(join(wurzel, '.aufnahmen-neu-abc-alt'));
-  writeFileSync(join(wurzel, '.aufnahmen-neu-abc-alt', 'manifest.json'), 'alt');
-  mkdirSync(join(wurzel, '.aufnahmen-neu-xyz'));
   mkdirSync(join(wurzel, 'node_modules'));
   writeFileSync(join(wurzel, 'aufnahmen.mjs'), '');
   aufraeumen(aus);
   assert.equal(readFileSync(join(aus, 'manifest.json'), 'utf8'), 'alt');
-  assert.deepEqual(readdirSync(wurzel).sort(), ['aufnahmen', 'aufnahmen.mjs', 'node_modules']);
+  assert.deepEqual(readdirSync(wurzel).sort(), ['.aufnahmen-neu-abc-alt', '.aufnahmen-neu-fremd', 'aufnahmen', 'aufnahmen.mjs', 'node_modules']);
   // Gegenprobe: aufnahmen vorhanden, eine übrige alte Fassung wird entfernt, nicht zurückgeholt
-  mkdirSync(join(wurzel, '.aufnahmen-neu-def-alt'));
-  writeFileSync(join(wurzel, '.aufnahmen-neu-def-alt', 'manifest.json'), 'älter');
+  mkdirSync(join(wurzel, '.aufnahmen-alt'));
+  writeFileSync(join(wurzel, '.aufnahmen-alt', 'manifest.json'), 'älter');
   aufraeumen(aus);
   assert.equal(readFileSync(join(aus, 'manifest.json'), 'utf8'), 'alt');
-  assert.deepEqual(readdirSync(wurzel).sort(), ['aufnahmen', 'aufnahmen.mjs', 'node_modules']);
+  assert.deepEqual(readdirSync(wurzel).sort(), ['.aufnahmen-neu-abc-alt', '.aufnahmen-neu-fremd', 'aufnahmen', 'aufnahmen.mjs', 'node_modules']);
   rmSync(wurzel, { recursive: true });
 });

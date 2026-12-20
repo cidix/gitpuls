@@ -1,15 +1,20 @@
 // Selbstprüfung der Aufnahmen (demo/aufnahmen.mjs), ohne Browser testbar: node --test demo/pruefung.test.mjs
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-/** Reste früherer Läufe neben aus (demo/aufnahmen): fehlt aus und liegt die zurückgestellte alte Fassung (.aufnahmen-neu-*-alt)
- *  noch da, kommt sie zuerst zurück; danach werden nur die eigenen Arbeitsordner .aufnahmen-neu-* entfernt, nichts anderes. */
+/** Die zwei eigenen Arbeitsordner neben aus (demo/aufnahmen): .aufnahmen-neu für die neuen Aufnahmen bis zum Tausch, .aufnahmen-alt für die
+ *  zurückgestellte alte Fassung während des Tauschs. Feste Namen (Bestandsaudit 20.12.2026, Befund 42): gelöscht wird nur genau, was so heisst. */
+export function arbeitsordner(aus) {
+  const ordner = dirname(aus), name = basename(aus);
+  return { neu: join(ordner, `.${name}-neu`), alt: join(ordner, `.${name}-alt`) };
+}
+
+/** Reste früherer Läufe neben aus: fehlt aus und liegt die zurückgestellte alte Fassung noch da, kommt sie zuerst zurück; danach werden
+ *  die zwei eigenen Arbeitsordner nach exaktem Namen entfernt, nie nach Präfix, nichts anderes. */
 export function aufraeumen(aus) {
-  const ordner = dirname(aus), praefix = `.${basename(aus)}-neu-`;
-  const reste = readdirSync(ordner).filter((n) => n.startsWith(praefix));
-  const alt = reste.filter((n) => n.endsWith('-alt'));
-  if (!existsSync(aus) && alt.length) renameSync(join(ordner, alt[0]), aus);
-  for (const n of reste) rmSync(join(ordner, n), { recursive: true, force: true });
+  const { neu, alt } = arbeitsordner(aus);
+  if (!existsSync(aus) && existsSync(alt)) renameSync(alt, aus);
+  for (const p of [neu, alt]) rmSync(p, { recursive: true, force: true });
 }
 
 export function pngMasse(buffer) {   // IHDR: Breite und Höhe ab Byte 16

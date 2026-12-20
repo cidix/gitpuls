@@ -30,10 +30,14 @@ services:
       # Takt im Container in Minuten (10.10.2026, Audit S7): Sammler so oft.
       # Die Alternative zu den Host-Timern in deploy/; 0 schaltet ihn ab.
       GITPULS_TAKT_MIN: ${GITPULS_TAKT_MIN:-60}
+      # Demodatensatz statt eigener Daten, 1 schaltet ihn ein; Bindadresse im Container, leer heisst 0.0.0.0 (Bestandsaudit 20.12.2026,
+      # Befund 25: beide stehen im README als Einstellung der .env und kamen ohne diese Zeilen nie im Container an).
+      GITPULS_DEMO: ${GITPULS_DEMO:-}
+      GITPULS_BIND: ${GITPULS_BIND:-}
       GITPULS_DB: /data/gitpuls.db
       # Rückfall für die Fusszeile (26.09.2026, seit v1.0.2): ein Release-Bild zeigt seine eigene Version (GITPULS_VERSION im Bild), ein Bau aus dem
-      # Checkout ohne Build-Argument diesen Tag.
-      GITPULS_TAG: ${GITPULS_TAG:-unbekannt}
+      # Checkout ohne Build-Argument diesen Tag; dieselbe Vorgabe wie beim Bild oben (Befund 73).
+      GITPULS_TAG: ${GITPULS_TAG:-2.10.0}
       # WO DER PAT LIEGT — der PFAD, nicht der Wert. Bis zum 08.09.2026 stand
       # hier ein env_file, und damit lag GITHUB_TOKEN im Klartext in
       # `docker inspect` und /proc/1/environ: der offene rote Punkt aus dem
@@ -73,8 +77,9 @@ volumes:
   daten:
     # Ein benanntes Volume statt eines Ordners im Projekt: Docker übernimmt beim ersten Einhängen den Besitzer 10001 aus dem Bild,
     # ein Ordner auf dem Host gehörte root oder dem Nutzer, und der Dienst könnte nicht schreiben. Vorgabe gitpuls-daten, von Compose
-    # angelegt. Die eigene Instanz: gitpuls-db, external gegen ein getipptes `down -v`. Die Datenbank ist aus GitHub vollständig
-    # nachbaubar (python -m app.sammler --alles), darum kein Litestream.
+    # angelegt. Die eigene Instanz: gitpuls-db, external gegen ein getipptes `down -v`. Die Datenbank ist aus GitHub nur teilweise
+    # nachbaubar: Commits gelöschter Repos, die Laufhistorie und die JSON-Dateien im Volume kommen nicht zurück (Befund 26). Das Volume
+    # gehört deshalb in die Sicherung, siehe README «Upgrade and backup».
     name: ${GITPULS_VOLUME:-gitpuls-daten}
     # Kein external hier (11.10.2026, Probe Podman): podman-compose prüft den Wert auf Wahrheit, der interpolierte Text «false» ist wahr
     # und `up` bricht mit «External volume does not exist» ab; Docker Compose lehnt einen leeren Wert als «invalid boolean» ab. Kein

@@ -70,7 +70,7 @@ One row per repository with its commits, a 30-day sparkline and its findings; a 
 
 ### History
 
-Commits per day over 7, 30, 60 or 90 days or since the start, with streaks and records.
+Commits per day over 7, 30, 60 or 90 days, or since the start in days, weeks or months depending on its length, with streaks and records.
 
 <img alt="History card: commits per day over the last 30 days with their average, the longest streak, the best day, the best week and the rank of the current week" src="docs/screenshots/history.png">
 
@@ -103,7 +103,7 @@ git clone https://github.com/cidix/gitpuls.git && cd gitpuls
 cp compose.example.yaml compose.yaml
 cp .env.example .env                     # set TZ and GITPULS_ADRESSEN at least
 cp deploy/github.env.beispiel github.env # put your token after GITHUB_TOKEN=
-chmod 0644 github.env                    # the container reads it as UID 10001; or chgrp 10001 and 0640
+sudo chgrp 10001 github.env && chmod 0640 github.env   # readable by the container (group 10001), not by other users
 docker compose up -d
 ```
 
@@ -120,7 +120,7 @@ Create a [fine-grained personal access token](https://github.com/settings/person
 | Actions | result of the last workflow run on the default branch |
 | Dependabot alerts | open security alerts |
 
-Without Actions or Dependabot alerts the dashboard shows "not measured" for those values. gitpuls warns 14 days before the token expires. The token lives in a file mounted read-only into the container, never in an environment variable.
+Without Actions or Dependabot alerts the dashboard shows "not measured" for those values. gitpuls warns 14 days before the token expires. gitpuls reads `GITHUB_TOKEN` from the environment first and only then the file named in `GITPULS_GITHUB_ENV`. The compose template sets no `GITHUB_TOKEN` and mounts the file read-only, so the token stays out of `docker inspect`; if you set `GITHUB_TOKEN` in the container's environment yourself, it wins over the file.
 
 ## Configuration
 
@@ -139,7 +139,7 @@ Without Actions or Dependabot alerts the dashboard shows "not measured" for thos
 | `GITPULS_VOLUME` | `gitpuls-daten` | Docker volume for the database. |
 | `GITPULS_TAKT_MIN` | `60` | Collector interval inside the container in minutes. `0` disables it; a negative, infinite or non-numeric value stops the start with an error. |
 | `GITPULS_TAG` | `2.10.0` | Image tag. The footer shows the version built into the image; an image built from source shows this tag instead. |
-| `GITPULS_DIENSTE` | `tools/dienste.json` | Service table for the server zone (example: `tools/dienste.beispiel.json`). Service names must be unique; an invalid entry is shown as "not measured" and affects only itself. Optional per service: `lauf_status`, the address of a JSON status of its last run (`ergebnis` one of `fertig`, `unvollständig`, `übersprungen`, `abgebrochen`, plus `fertig`, `gesamt` and the lists `nicht_erreicht`, `nicht_eingelesen`, `endpoint_fehlgeschlagen`); an incomplete run shows as a warning with the number of affected sites, any other answer as "not measured". |
+| `GITPULS_DIENSTE` | `tools/dienste.json` | Service table for the server zone (example: `tools/dienste.beispiel.json`). Service names must be unique; an invalid entry is shown as "not measured" and affects only itself. Optional per service: `lauf_status`, the address of a JSON status of its last run, e.g. `{"aktiv": false, "ergebnis": "unvollständig", "fertig": 18, "gesamt": 20, "nicht_erreicht": ["a.example"], "nicht_eingelesen": [], "endpoint_fehlgeschlagen": ["b.example"]}` (`aktiv` true with `ergebnis` null while a run is in progress; `ergebnis` one of `fertig`, `unvollständig`, `übersprungen`, `abgebrochen`); an incomplete run shows as a warning with the number of affected sites, any other answer, or more affected sites than `gesamt`, as "not measured". |
 | `GITPULS_PRODUKT` | empty | Product line of the machine shown in the server zone. |
 | `GITPULS_SERVER_ZIEL`, `GITPULS_DEPLOY_ZIEL` | in the volume | Where the host scripts write `server.json` and `deploy.json`. |
 | `GITPULS_BIND` | `0.0.0.0` | Bind address inside the container (the port is published on `127.0.0.1` only). |
@@ -152,9 +152,9 @@ To use an existing volume that `docker compose down -v` must not remove, create 
 ### Optional: server zone
 
 <details>
-<summary>Two host scripts measure the server and write files the dashboard reads; without them the dashboard shows only the GitHub part.</summary>
+<summary>Two host scripts measure the server and write files the dashboard reads; without them the server zone shows only a hint that there is no server state yet.</summary>
 
-`tools/server-stand` (Python 3, run as root on the host) and `tools/deploy-stand.sh` write `server.json` and `deploy.json` into the data volume; the web process only reads these files and has no Docker socket. Templates for systemd units and timers are in `deploy/` (the paths there are examples). Without these files the dashboard shows only the GitHub part. Every value the host script cannot measure (missing tool, denied access) is shown as "not measured".
+`tools/server-stand` (Python 3, run as root on the host) and `tools/deploy-stand.sh` write `server.json` and `deploy.json` into the data volume; the web process only reads these files and has no Docker socket. Templates for systemd units and timers are in `deploy/` (the paths there are examples). Without `server.json` the server zone shows a hint that there is no server state yet instead of its cards. Every value the host script cannot measure (missing tool, denied access) is shown as "not measured".
 
 </details>
 
@@ -174,7 +174,9 @@ To use an existing volume that `docker compose down -v` must not remove, create 
 <summary>gitpuls has no login of its own and is published on <code>127.0.0.1</code> only; read this before you make it reachable from anywhere else.</summary>
 
 - The port is published on `127.0.0.1` only. Before you make gitpuls reachable from anywhere else, put a reverse proxy **with authentication** in front of it and add its host name to `GITPULS_HOSTS`. gitpuls has no login of its own; commit messages of private repositories, host names and package versions would otherwise be public.
-- Requests with a host name that is not allowed are rejected with 421 (DNS rebinding). The refresh button (`POST /lauf`) only accepts requests from the page's own origin.
+- Requests with a host name that is not allowed are rejected with 421 (DNS rebinding). The refresh button (`POST /lauf`) accepts a request only if the browser sends `Sec-Fetch-Site: same-origin`, or, without that header, an `Origin` whose host and port equal the `Host` or `X-Forwarded-Host` header; the scheme is not compared, so it works behind a reverse proxy that terminates HTTPS. Anything else gets 403.
+- The container log records every request with the client address and the request line (path and query), as Python's `http.server` does. Keep that in mind if you ship the log elsewhere.
+- What gitpuls stores: for every commit on the default branch of your repositories, also commits by other people (they are filtered only when displayed), its SHA, repository, time, author email address and login, subject, number of parents and the changed file paths with their line counts; per repository the branches ahead of the default branch, the last Actions result and the open Dependabot alerts with their details; and the history of collector runs. The data volume also holds `lauf.json` (state of the last run), `token.json` (token expiry), `fassung.json` (latest release) and, with the server zone, `server.json` and `deploy.json`. Your browser keeps the theme and the chosen tabs in `localStorage` and the open rows and scroll position in `sessionStorage`.
 - Use Docker Engine 28 or later: before 28.0.0, hosts on the same layer-2 network could reach ports published on `127.0.0.1`.
 - The container runs as UID 10001 with a read-only root file system and no capabilities.
 
@@ -183,14 +185,19 @@ To use an existing volume that `docker compose down -v` must not remove, create 
 ## Upgrade and backup
 
 <details>
-<summary>Pull and restart; all data is one SQLite file that can be rebuilt from GitHub.</summary>
+<summary>Pull and restart; back up the data volume, GitHub cannot give everything back.</summary>
 
 ```sh
 git pull
 docker compose pull && docker compose up -d   # or: docker compose build && docker compose up -d
 ```
 
-The footer names a newer release as soon as one is published; for this the collector reads the tag list of this repository through the GitHub API on every run. Read `CHANGELOG.md` before upgrading; breaking changes only come with a new major version. All data is one SQLite file in the volume (`/data/gitpuls.db`). It can be rebuilt from GitHub at any time (`docker compose run --rm gitpuls python -m app.sammler --alles`).
+The footer names a newer release as soon as one is published; for this the collector reads the tag list of this repository through the GitHub API on every run. Read `CHANGELOG.md` before upgrading; breaking changes only come with a new major version. The data lives in the volume: the SQLite database `/data/gitpuls.db` and the JSON files next to it. A full collector run (`docker compose run --rm gitpuls python -m app.sammler --alles`) rebuilds only what GitHub still has; it does not bring back the commits of repositories you deleted, the history of collector runs or the JSON files in the volume. Back up the whole volume while no collector run is active (with the host timers, stop `gitpuls-sammler.timer` first):
+
+```sh
+docker compose run --rm -T --entrypoint tar gitpuls czf - -C /data . > gitpuls-daten.tgz     # backup
+docker compose run --rm -T --entrypoint tar gitpuls xzf - -C /data < gitpuls-daten.tgz     # restore
+```
 
 </details>
 

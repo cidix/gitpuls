@@ -16,7 +16,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { aufraeumen, pngMasse, pruefen } from './pruefung.mjs';
+import { arbeitsordner, aufraeumen, pngMasse, pruefen } from './pruefung.mjs';
 
 const DEMO = dirname(fileURLToPath(import.meta.url));
 const REPO = dirname(DEMO);
@@ -157,7 +157,8 @@ try {
   // Alles entsteht in einem frischen Arbeitsverzeichnis neben AUS (gleiches Dateisystem); erst nach bestandener Selbstprüfung tauscht
   // es gegen den bisherigen Bestand samt README-Ausgabe. Jeder Abbruch davor lässt demo/aufnahmen unberührt, finally verwirft es.
   aufraeumen(AUS);   // Reste früherer Abbrüche: alte Fassung zurückholen, eigene Arbeitsordner entfernen
-  ziel = mkdtempSync(join(DEMO, '.aufnahmen-neu-'));
+  ziel = arbeitsordner(AUS).neu;   // fester Name, nie ein Präfix (Befund 42)
+  mkdirSync(ziel);
   const manifest = [];
   for (const [sprache, locale] of Object.entries(SPRACHEN)) {
     for (const breite of BREITEN) {
@@ -259,7 +260,7 @@ try {
   if (ab.length) throw new Error(`Aufnahmen nicht übernommen, ${ab.length} Befunde:\n${ab.join('\n')}`);
   writeFileSync(join(ziel, 'manifest.json'), JSON.stringify(manifest, null, 1));
   writeFileSync(join(ziel, 'index.html'), kontaktbogen(manifest));
-  const alt = `${ziel}-alt`;
+  const { alt } = arbeitsordner(AUS);
   if (existsSync(AUS)) renameSync(AUS, alt);
   try { renameSync(ziel, AUS); } catch (e) { if (existsSync(alt)) renameSync(alt, AUS); throw e; }
   ziel = null;

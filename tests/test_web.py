@@ -3082,7 +3082,9 @@ assert fuss_en == ('<span>© 2026 <a href="https://gitpuls.com" target="_blank" 
 assert all(f_.count("<a ") == 1 and f_.count('<a href="https://gitpuls.com" target="_blank" rel="noopener">gitpuls.com</a>') == 1 for f_ in (fuss_de, fuss_en)), "genau ein Link, der auf gitpuls.com"
 assert "Serverstand" not in fuss_ohne and fuss_ohne.endswith("<span>Version 401f3a0</span>") and fuss_ohne.startswith('<span>© 2026 <a href="https://gitpuls.com" target="_blank" rel="noopener">gitpuls.com</a></span>'), fuss_ohne
 assert alt_version == "" and "Version" not in re.search(r'<footer class="fusszeile">(.*?)</footer>', web.seite(jetzt=jl)).group(1), "ohne GITPULS_TAG keine Version"
-assert "GITPULS_TAG: ${GITPULS_TAG:-unbekannt}" in (web.WEB.parent.parent / "compose.example.yaml").read_text(), "compose.yaml reicht die Version durch"
+compose_ = (web.WEB.parent.parent / "compose.example.yaml").read_text()
+bild_vorgabe = re.search(r"image: ghcr\.io/cidix/gitpuls:\$\{GITPULS_TAG:-([^}]*)\}", compose_).group(1)
+assert f"GITPULS_TAG: ${{GITPULS_TAG:-{bild_vorgabe}}}" in compose_, "compose.yaml reicht die Version durch, mit derselben Vorgabe wie das Bild (Bestandsaudit Befund 73)"
 assert all(ch not in fuss_de + fuss_en for ch in "–—"), "keine Gedankenstriche"
 db.DB = haupt_l
 web.SERVER.write_text(json.dumps(beispiel))
