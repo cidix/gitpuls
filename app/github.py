@@ -1,4 +1,5 @@
 """GitHub-REST über urllib. Token aus einer Datei oder GITHUB_TOKEN, nie geloggt."""
+import http.client
 import json
 import os
 import re
@@ -6,7 +7,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 API = "https://api.github.com"
 
@@ -73,6 +74,32 @@ def wartezeit(kopf):
     return None
 
 
+# Jede Ausnahme des Netzes, an einer Stelle (BL5): URLError, TimeoutError (socket.timeout), ConnectionError und ssl.SSLError sind OSError,
+# IncompleteRead und RemoteDisconnected sind HTTPException. Vorher fing holen nur URLError beim Verbinden; ein Abbruch beim Lesen kam roh
+# heraus und galt in den Prüfungen als Fehler des Repos, statt den Lauf zu stoppen.
+NETZFEHLER = (OSError, http.client.HTTPException)
+
+
+def netzfehler(pfad, e):
+    """Ein Netzfehler als globaler GitHubFehler: er betrifft jeden Aufruf und stoppt den Lauf (harte Grenze)."""
+    return GitHubFehler(f"GitHub nicht erreichbar auf {pfad}: {type(e).__name__}: {getattr(e, 'reason', None) or e}")
+
+
+class Weiterleitung(urllib.request.HTTPRedirectHandler):
+    """Authorization folgt einer Weiterleitung nur auf https://api.github.com (BL10): ein umbenanntes Repo antwortet mit 301 auf
+    /repositories/{id}, und ohne Token sähe ein privates Repo dort wie gelöscht aus. Jeder andere Host bekommt den Token nie (Befund 33)."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        neu = super().redirect_request(req, fp, code, msg, headers, newurl)
+        ziel = urlsplit(neu.full_url) if neu is not None else None
+        if ziel and ziel.scheme == "https" and ziel.hostname == "api.github.com" and req.has_header("Authorization"):
+            neu.add_unredirected_header("Authorization", req.get_header("Authorization"))
+        return neu
+
+
+# urlopen nimmt diesen Opener; die Tests ersetzen urlopen selbst und bleiben davon unberührt.
+urllib.request.install_opener(urllib.request.build_opener(Weiterleitung))
+
+
 def holen(pfad, params=None, leer_bei_409=False):
     """Eine Seite. Liefert (json, headers). Mit `leer_bei_409` heisst 409 «leeres Repo» -> ([], headers); seit 03.10.2026 nur noch für die
     Commitliste (Codex-Audit): eine andere Liste hätte eine Fehlerantwort als gemessen leer übernommen und den alten Stand ersetzt."""
@@ -99,7 +126,7 @@ def holen(pfad, params=None, leer_bei_409=False):
         except urllib.error.HTTPError as e:
             try:
                 meldung = str(json.loads(e.read().decode() or "{}").get("message") or "")
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, *NETZFEHLER):
                 meldung = ""
             # Befund 35: 409 heisst nur dann leeres Repo, wenn GitHub das leere Repo nennt («Git Repository is empty.»), sonst ist es ein Fehler.
             if e.code == 409 and leer_bei_409 and "empty" in meldung.lower():
@@ -115,8 +142,8 @@ def holen(pfad, params=None, leer_bei_409=False):
             fehler.status, fehler.meldung = e.code, meldung
             fehler.global_ = e.code in (401, 429) or limit
             raise fehler
-        except urllib.error.URLError as e:
-            raise GitHubFehler(f"GitHub nicht erreichbar: {e.reason}")
+        except NETZFEHLER as e:   # nach HTTPError, das selbst ein URLError und damit OSError ist
+            raise netzfehler(pfad, e) from e
 
 
 def ungueltig(pfad, was, daten):

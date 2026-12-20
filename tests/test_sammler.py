@@ -191,7 +191,7 @@ for _ in range(2):
     db.verbinden(schreibend=True).close()
     with db.verbinden() as c2:
         assert dict(c2.execute("SELECT sha, betreff FROM commits")) == {"m1": "y" * 119, "m2": "y" * 119 + "…", "m3": "y" * 119 + "…"}
-        assert c2.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert c2.execute("PRAGMA user_version").fetchone()[0] == 3   # danach die Marker 2 und 3 (BL11, BL4)
 db.DB = _db_alt
 print("ok: Spaltenliste auf fünf Spalten, kaputte Laufzeile reisst nichts mit; Karenz über den Sammlerpfad: ohne Push sichtbar, nicht gelistet nach 24 h weg, abgebrochener Lauf verschiebt die Grenze nicht; Paginierung: zwei Seiten gestempelt, Abbruch nach Seite 1 ohne Stempel und ohne laeufe-Zeile; zweiter Schreiber wartet an der Sperre")
 
@@ -212,20 +212,25 @@ github.alle_seiten = alt_seiten
 assert gesehen_pfade == [("repos/cidix/gitpuls/tags", {"per_page": 100})], gesehen_pfade
 mess = json.loads(sammler.FASSUNG.read_text())
 assert mess["neueste"] == "2.10.0" and datetime.fromisoformat(mess["gemessen"].replace("Z", "+00:00")).tzinfo, mess
-# Ein ganzer Lauf schreibt den Messwert, ein Lauf mit Fehlerantwort (403, 502, Ratenlimit als globaler Fehler), unlesbarer Antwort oder einer
-# Liste ohne gültigen Tag lässt ihn stehen: Exit 0, kein Teilerfolg, kein Fehler im Laufstatus.
+# Ein ganzer Lauf schreibt den Messwert, ein Lauf mit Fehlerantwort dieser Abfrage (502), unlesbarer Antwort oder einer Liste ohne gültigen Tag
+# lässt ihn stehen: Exit 0, kein Teilerfolg, kein Fehler im Laufstatus. Das Ratenlimit (wie 401 und Netz) stoppt den Lauf wie jede andere
+# Abfrage (BL14), der Messwert bleibt auch dann stehen.
 assert lauf(z1(1), ["x/y"], tags=[{"name": "v9.9.9"}, {"name": "nightly"}]) and json.loads(sammler.FASSUNG.read_text())["neueste"] == "9.9.9"
 vorher = sammler.FASSUNG.read_text()
 limit = github.GitHubFehler("nachgebaut: Ratenlimit auf repos/cidix/gitpuls/tags")
 limit.status, limit.global_ = 403, True
-for nr, kaputt in enumerate((github.GitHubFehler("nachgebaut: 502"), limit, github.ungueltig("repos/cidix/gitpuls/tags", "eine Liste von Objekten", None),
+nur_hier = github.GitHubFehler("nachgebaut: 502")
+nur_hier.status, nur_hier.global_ = 502, False
+for nr, kaputt in enumerate((nur_hier, github.ungueltig("repos/cidix/gitpuls/tags", "eine Liste von Objekten", None),
                              ValueError("kein JSON"), [{"name": "latest"}, {"name": "v1.2"}], []), start=2):
     assert lauf(z1(nr), ["x/y"], tags=kaputt), ("der Lauf endet trotzdem mit Exit 0", kaputt)
     assert sammler.FASSUNG.read_text() == vorher, ("der letzte Messwert bleibt stehen", kaputt)
     l_ = json.loads(sammler.LAUF.read_text())
     assert l_["exit"] == 0 and not l_["fehler"] and not l_["teilweise"], (kaputt, l_)
+assert not lauf(z1(7), ["x/y"], tags=limit), "das Ratenlimit stoppt den Lauf"
+assert sammler.FASSUNG.read_text() == vorher, "der letzte Messwert bleibt stehen"
 with db.verbinden() as c3:
     r3 = c3.execute("SELECT gestartet_utc, teilweise FROM laeufe ORDER BY 1").fetchall()
-    assert [tuple(x) for x in r3 if x[0] >= z1(1)] == [(z1(n), 0) for n in range(1, 8)], [tuple(x) for x in r3]
+    assert [tuple(x) for x in r3 if x[0] >= z1(1)] == [(z1(n), 0) for n in range(1, 7)], [tuple(x) for x in r3]
 assert 'class="n befunde"><b>0</b>' in web.seite(), "kein Eintrag im Handlungsbedarf"
-print("ok: neueste Fassung aus der Tag-Liste, fremde Namen fallen weg, Fehler und unlesbare Antwort lassen Messwert und Lauf unberührt")
+print("ok: neueste Fassung aus der Tag-Liste, fremde Namen fallen weg, Fehler und unlesbare Antwort lassen Messwert und Lauf unberührt, das Ratenlimit stoppt den Lauf")

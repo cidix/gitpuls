@@ -59,6 +59,12 @@ def lauf(zeit, gelistet, fehler_bei=None, pushed=None, seiten=1, fehler_nach_sei
             return [], {}
         if "/actions/" in pfad:   # kein Actions-Lauf: GitHub antwortet 200 mit leerer Liste (gemessen live am 03.10.2026, 7 Repos); ein 404 wäre
             return {"total_count": 0, "workflow_runs": []}, {}   # seit dem Messvertrag vom 03.10.2026 ein Fehler, keine Messung
+        # Die Messung des Tokens und repositories/{id} ohne Eintrag antworten 502 wie in github.holen: ein Fehler dieser Abfrage, der den Lauf
+        # nicht stoppt (BL5, BL14); vorher warf der Nachbau einen globalen Fehler, den der Sammler schluckte.
+        if pfad == "rate_limit" or pfad.startswith("repositories/"):
+            fehler = github.GitHubFehler(f"nachgebaut: {pfad} antwortet 502")
+            fehler.status, fehler.global_ = 502, False
+            raise fehler
         raise github.GitHubFehler(f"nachgebaut: {pfad} antwortet 502")
 
     alt = github.alle_seiten, github.holen, sammler.jetzt

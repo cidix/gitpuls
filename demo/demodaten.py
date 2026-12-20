@@ -268,6 +268,9 @@ def schreiben(ziel, szene="busy"):
                                             "bildrelevant": hinter if repo == "atlas-api" else 0,
                                             "commits": [{"sha": x[:7], "betreff": b} for x, b in reversed(api[-hinter:])] if repo == "atlas-api" and hinter else [],
                                             "gemessen": (JETZT - timedelta(minutes=10)).isoformat(timespec="seconds")}
+    # gitpuls selbst (BL7): sein Deploy-Stand steht in deploy.json wie der jedes Dienstes, das Dienstdetail liest ihn nur dort (Befund 45).
+    dienst_deploy[f"{KONTO}/gitpuls"] = {"repo": f"{KONTO}/gitpuls", "tag": "4e1b7d2", "origin_main": "4e1b7d2", "branch": "main", "hinter": 0, "gleich": True,
+                                         "bildrelevant": 0, "commits": [], "gemessen": (JETZT - timedelta(minutes=10)).isoformat(timespec="seconds")}
     # deploy.json je Dienst wie tools/deploy-stand.sh seit 11.10.2026 (Codex-Audit, Befund 9); die Dienste heissen wie ihre Repos
     (ziel / "deploy.json").write_text(json.dumps({k.split("/", 1)[1]: v for k, v in dienst_deploy.items()}, ensure_ascii=False, indent=1))
     (ziel / "server.json").write_text(json.dumps(server(dienst_deploy), ensure_ascii=False, indent=1))
@@ -315,11 +318,11 @@ def server(dienst_deploy):
          "timer": [timer("notes-sync-pull", JETZT.replace(minute=30, second=6), JETZT.replace(minute=45))],
          "deploy": dienst_deploy[f"{KONTO}/notes-sync"]},
         {"name": "gitpuls", "zweck": "This dashboard: GitHub activity and server state", "link": "https://gitpuls.fernwerk-studio.example:8446/",
-         "repo": None, "checkout": "/srv/gitpuls", "zeilen": [],
+         "repo": f"{KONTO}/gitpuls", "checkout": "/srv/gitpuls", "zeilen": [],
          "container": [container("gitpuls-gitpuls-1", "gitpuls:4e1b7d2", JETZT - timedelta(days=3, hours=5))],
          "timer": [timer("gitpuls-sammler", JETZT - timedelta(minutes=5, seconds=19), stunde + timedelta(hours=1, minutes=34), 41),
                    timer("gitpuls-server", JETZT - timedelta(minutes=2), JETZT + timedelta(minutes=3), 1)],
-         "deploy": {"tag": "4e1b7d2", "origin_main": "4e1b7d2", "hinter": 0, "bildrelevant": 0, "commits": [], "gemessen": z(minutes=10)}},
+         "deploy": dienst_deploy[f"{KONTO}/gitpuls"]},
     ]
     return {
         "erhoben_utc": z(minutes=2),

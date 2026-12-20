@@ -228,7 +228,8 @@ def lauf_status(eigener=True):
     (db.LAUFFRIST_S, live 600 s wie TimeoutStartSec der Unit), gilt als abgebrochen, sonst bliebe der Knopf tot. `eigener=False`
     sieht vom eigenen Unterprozess ab (Abschluss in lauf()).
     Bestandsaudit 20.12.2026, Befund 37: eine unlesbare oder unvollständige Marke (ohne start) heisst «ungemessen», nie «bereit»; ein Start
-    geht erst LAUFFRIST_S nach ihrer Änderungszeit (sperre_s), der Schutz vor zwei Läufen bleibt die Schreibsperre. Befund 22: ein Zeitpunkt in
+    geht erst LAUFFRIST_S nach ihrer Änderungszeit (sperre_s); ist auch die nicht lesbar, gibt es keine Sperre (BL3). Der Schutz vor zwei Läufen
+    bleibt die Schreibsperre. Befund 22: ein Zeitpunkt in
     der Zukunft oder ein Ende vor dem Start ist ungültig, die Restsperre wird aufgerundet."""
     unlesbar, da = None, True
     try:
@@ -253,7 +254,8 @@ def lauf_status(eigener=True):
             seit_aenderung = spanne_s(datetime.fromtimestamp(LAUF.stat().st_mtime, timezone.utc), jetzt)
         except OSError:
             seit_aenderung = None
-        sperre = math.ceil(max(0.0, db.LAUFFRIST_S - (seit_aenderung or 0)))   # ohne lesbare Änderungszeit die ganze Frist
+        # BL3: ist auch die Änderungszeit nicht lesbar, gibt es keine Startsperre; der Schutz vor zwei Läufen bleibt die Schreibsperre.
+        sperre = math.ceil(max(0.0, db.LAUFFRIST_S - seit_aenderung)) if seit_aenderung is not None else 0
     else:
         sperre = max(0, math.ceil(SPERRE_S - a_fertig)) if a_fertig is not None else 0
     return {"zustand": "laeuft" if laeuft else "ungemessen" if unlesbar else "bereit", "phase": l.get("phase") if laeuft else None, "start": l.get("start"),
@@ -326,14 +328,13 @@ def lauf():
     code, zeilen, vorher = None, [], None
     try:
         vorher = LAUF.stat().st_mtime_ns if LAUF.exists() else None   # hat der Unterprozess lauf.json selbst geschrieben? (im try, Befund 29)
-        # Der Unterprozess trägt den Start dieses Knopflaufs in seine Marke (Befund 28): daran erkennt der Abschluss unten die eigene Marke.
-        r = subprocess.run([sys.executable, "-m", "app.sammler"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=KNOPF_GRENZE_S,
-                           env={**os.environ, "GITPULS_LAUF_START": start})
+        # Der Beginn des Laufs ist der des Sammlers nach seiner Schreibsperre, nie dieser Klick (BL8); er meldet ihn in der Zeile «Beginn».
+        r = subprocess.run([sys.executable, "-m", "app.sammler"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=KNOPF_GRENZE_S)
         code, zeilen = r.returncode, r.stdout.strip().splitlines()
     except subprocess.TimeoutExpired as e:   # subprocess.run hat den Unterprozess beendet (kill), seine Sperre fällt mit ihm
         code = -9
-        zeilen = ((e.stdout or "") if isinstance(e.stdout, str) else "").strip().splitlines() + [
-            f"Lauf per Knopf nach {int(KNOPF_GRENZE_S)} s beendet, der Sammler hing über seiner Frist"]
+        aus = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        zeilen = aus.strip().splitlines() + [f"Lauf per Knopf nach {int(KNOPF_GRENZE_S)} s beendet, der Sammler hing über seiner Frist"]
     except Exception as e:   # noqa: BLE001, der Knopf darf nie hängen bleiben
         code, zeilen = -1, [f"Lauf per Knopf nicht startbar: {type(e).__name__}: {e}"]
     finally:
@@ -345,9 +346,12 @@ def lauf():
             # Zeitstempel: sie sind sekundengenau, ein Lauf in der Sekunde des vorigen Endes sähe sonst dessen Ergebnis als seines (gemessen).
             geschrieben = LAUF.exists() and LAUF.stat().st_mtime_ns != vorher
             if not geschrieben or not s["fertig"] or (code != 0 and not s["exit"]):
-                # Nur über die eigene Marke (Befund 28): hat inzwischen ein anderer Lauf begonnen, behält er seine.
-                db.marke_abschliessen(LAUF, start, {"start": start, "fertig": iso_utc(), "exit": code if code is not None else -1,
-                                                    "fehler": (zeilen or ["abgebrochen"])[-1][:160]})
+                # Nach der Regel von db.marke_abschliessen (Befund 28, BL1, BL2): mit dem Beginn des Sammlers; ohne Beginn bekam er die Sperre nie
+                # und schreibt nie über einen laufenden Lauf.
+                beginn = next((z.split(" ", 1)[1] for z in zeilen if z.startswith("Beginn ")), None)
+                ende = iso_utc()
+                db.marke_abschliessen(LAUF, beginn, {"start": beginn or ende, "fertig": ende, "exit": code if code is not None else -1,
+                                                     "fehler": (zeilen or ["abgebrochen"])[-1][:160]})
             print(f"{iso_utc()} Lauf per Knopf beendet, Exit {code}", flush=True)
         finally:
             lauf_seit[0] = None
@@ -422,8 +426,9 @@ function poll(){setTimeout(function(){status().then(function(s){
   // bereit ohne Abschluss ab t0 (02.12.2026): der Lauf endete, ohne «fertig» zu schreiben; Knopf frei, kein weiteres poll, der Takt lädt wieder neu
   if(s.fertig&&s.fertig>=t0){if(s.exit===0)location.reload();else{bereit();info.textContent=T.fehler+(s.fehler||'Exit '+s.exit);}}else{bereit();info.textContent='';}
 }).catch(function(e){if(e!==ALT)poll();});},1000);}
-if(kn){kn.addEventListener('click',function(){kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
-  if(x[0]===202){t0=x[1].gestartet;laeuft({start:t0,phase:T.startet});poll();}
+// Klick und jede 202 erhöhen die Generation (BL12): eine Statusantwort von davor zeichnet nie mehr, auch nicht «nicht gemessen».
+if(kn){kn.addEventListener('click',function(){gen++;kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
+  if(x[0]===202){gen++;t0=x[1].gestartet;laeuft({start:t0,phase:T.startet});poll();}
   else if(x[0]===409){t0=x[1].start;laeuft({start:t0});poll();}
   else if(x[0]===429){sperre(x[1].sperre_s);}
   else{bereit();info.textContent=x[1].fehler||('HTTP '+x[0]);}
@@ -824,11 +829,13 @@ STUFEN_RANG = {"critical": 0, "high": 1, "medium": 2, "low": 3}   # Sortierung d
 
 
 def verweis(url, inhalt_html, vor="", rel="noopener", nach=""):
-    """Ein Link aus Daten in einem neuen Tab, nur mit http oder https (Bestandsaudit 20.12.2026, Befund 24): eine andere Adresse (javascript:,
-    data:, leer, ungültig) ergibt den Inhalt ohne Link. Eine Stelle für alle Links auf Dienste, Repos, Warnungen und Pull Requests;
-    `inhalt_html` ist schon escapet, `vor` und `nach` sind Attribute vor href und nach rel, je mit führendem Leerzeichen."""
+    """Ein Link aus Daten in einem neuen Tab (Bestandsaudit 20.12.2026, Befund 24): abgewiesen wird jedes Schema ausser http und https (javascript:,
+    data:), dazu eine leere oder ungültige Adresse; sie ergibt den Inhalt ohne Link. Eine Adresse ohne Schema (relativer Pfad, //host) bleibt ein
+    Link (BL16). Leerraum und Steuerzeichen, die ein Browser vor oder in einem Schema übergeht, zählen nicht. Eine Stelle für alle Links auf
+    Dienste, Repos, Warnungen und Pull Requests; `inhalt_html` ist schon escapet, `vor` und `nach` sind Attribute vor href und nach rel, je mit
+    führendem Leerzeichen."""
     try:
-        ok = isinstance(url, str) and urlparse(url).scheme in ("http", "https")
+        ok = isinstance(url, str) and bool(url.strip()) and urlparse(re.sub(r"[\x00-\x20]", "", url)).scheme in ("", "http", "https")
     except ValueError:
         ok = False
     if not ok:
@@ -959,7 +966,27 @@ def deploy_gleich(d):
     return len(min(a, b, key=len)) >= 7 and (a.startswith(b) or b.startswith(a))
 
 
+# Die Dateien vom Host je Antwort (BL17): seite() legt einen Speicher an, deploy_lesen und server_lesen lesen ihre Datei darin genau einmal und
+# reichen den Inhalt an jeden Block weiter. Vorher las eine Seite deploy.json viermal und server.json sechsmal, und ein Timer dazwischen teilte
+# sie in zwei Stände.
+_dateien = ContextVar("gitpuls_dateien")
+
+
+def einmal(fn):
+    """`fn()` einmal je Antwort; ausserhalb einer Antwort (Tests, Werkzeuge) bei jedem Aufruf."""
+    speicher = _dateien.get(None)
+    if speicher is None:
+        return fn()
+    if fn.__name__ not in speicher:
+        speicher[fn.__name__] = fn()
+    return speicher[fn.__name__]
+
+
 def deploy_lesen():
+    return einmal(_deploy_lesen)
+
+
+def _deploy_lesen():
     """deploy.json vom Host-Timer: (Einträge je Dienst, Fehler); jeder Eintrag trägt sein Repo (seit 11.10.2026, Codex-Audit Befund 9). Fehlt
     die Datei oder ist sie kein JSON-Objekt, ist der Deploy-Stand nicht gemessen (03.10.2026, Codex-Audit); vorher wurde daraus «kein Befund»."""
     try:
@@ -1004,7 +1031,7 @@ def projekte(c, heute, jetzt, kaputt=None):
     karten = []
     # Eine Karte je Zeile in repos, die Zeile steht für die GitHub-ID (repos.id); der Name ist nur die Anschrift
     # und wird vom Sammler bei einer Umbenennung in allen Tabellen nachgezogen.
-    for r in c.execute("SELECT repo, default_branch, sprache, pushed_at, id, html_url, fehler, fehler_utc FROM repos WHERE gesehen >= ? ORDER BY repo", (karenzgrenze(c),)):
+    for r in c.execute("SELECT repo, default_branch, sprache, pushed_at, id, html_url, fehler, fehler_utc, luecke FROM repos WHERE gesehen >= ? ORDER BY repo", (karenzgrenze(c),)):
         try:
             letzter = c.execute(f"SELECT MAX(zeitstempel_utc) FROM commits WHERE repo = ? AND zeitstempel_utc < ? AND {IN_ADRESSEN}", (r["repo"], bis, *ADRESSEN)).fetchone()[0]
             letzter_tag = datum(letzter) if letzter else None
@@ -1087,11 +1114,14 @@ def projekte(c, heute, jetzt, kaputt=None):
             dependabot = (r["html_url"] or f'https://github.com/{r["repo"]}') + "/security/dependabot"
             # Abruf-Fehler (26.09.2026, Codex-Review): GitHub wies das Repo im letzten Lauf ab (403, 404, 451 …); seine Zahlen sind dann auf
             # dem Stand des letzten gelungenen Laufs. Code, Meldung und der erste Lauf der Reihe aus repos.fehler und repos.fehler_utc.
-            abruf = None
-            if r["fehler"]:
-                abruf = {"code": r["fehler"].split(" ", 1)[0], "text": r["fehler"],
-                         "seit": (heute - datum(r["fehler_utc"])).days if r["fehler_utc"] else None}
-                kurz.insert(0, sprung("abruf", t("kurz.abruf", abruf["code"])))
+            # Eine Lücke (BL9, NB3): Commits ohne gültiges Autordatum, das Repo ist teilweise gelesen, «x von y Commits gelesen».
+            abruf, luecke = None, len(json.loads(r["luecke"])) if r["luecke"] else 0
+            gelesen = c.execute("SELECT COUNT(*) FROM commits WHERE repo = ?", (r["repo"],)).fetchone()[0] if luecke else 0
+            if r["fehler"] or luecke:
+                teil = t("abruf.luecke", gelesen, gelesen + luecke) if luecke else ""
+                abruf = {"code": r["fehler"].split(" ", 1)[0] if r["fehler"] else "", "text": "; ".join(x for x in (r["fehler"], teil) if x),
+                         "seit": (heute - datum(r["fehler_utc"])).days if r["fehler"] and r["fehler_utc"] else None}
+                kurz.insert(0, sprung("abruf", t("kurz.abruf", abruf["code"]) if r["fehler"] else t("kurz.luecke", gelesen, gelesen + luecke)))
             # Messlücken bei CI und Sicherheit (03.10.2026): der letzte Stand bleibt sichtbar, die Lücke ist ein eigener Befund.
             for was, fehler_, gemessen in (("ci", "ci_fehler", "ci_gemessen"), ("sicherheit", "sicher_fehler", "sicher_gemessen")):
                 if p and p[fehler_]:
@@ -1153,7 +1183,8 @@ def befund(ser, karten, summe, sieben=False, je=None, token=None, luecken=()):
     # bei Gleichstand gilt die Reihenfolge der Karten (letzter Commit), dann der Name.
     reihenfolge = {k.get("repo", k["name"]): i for i, k in enumerate(karten)}
     je = {k.get("repo", k["name"]): k["woche"] for k in karten} if je is None else je
-    rang = [(r.split("/")[-1], n, n * 100 / summe) for r, n in sorted(((r, n) for r, n in je.items() if n), key=lambda x: (-x[1], reihenfolge.get(x[0], len(reihenfolge)), x[0]))[:3]]
+    # Bei Summe 0 kein Anteil (BL15): eine Rangliste ohne Commits im Fenster gibt es nicht, nie eine Division durch 0.
+    rang = [(r.split("/")[-1], n, n * 100 / summe) for r, n in sorted(((r, n) for r, n in je.items() if n), key=lambda x: (-x[1], reihenfolge.get(x[0], len(reihenfolge)), x[0]))[:3]] if summe else []
     # Der Satz folgt der Reihe darunter (25.09.2026): zuerst die Woche, dann die Serie, dann die Zweige.
     # sieben (30.09.2026): Rangliste und Satz über die letzten 7 Tage, `k["woche"]` trägt dann deren Wert (Umschalter der Kachel 2).
     teile.insert(0, t("lage.am_meisten7" if sieben else "lage.am_meisten", rang[0][0], rang[0][2]) if rang else t("lage.leer7" if sieben else "lage.woche_leer"))
@@ -1572,6 +1603,10 @@ def kachel_monat(c, heute, jetzt):
 
 
 def server_lesen():
+    return einmal(_server_lesen)
+
+
+def _server_lesen():
     """server.json vom Host-Timer: (Daten, Fehler). Fehlt die Datei, ist der Serverstand noch nicht eingerichtet: (None, None). Ist sie da,
     aber unlesbar, kein JSON oder kein Objekt, ist das eine ausgefallene Messung mit Grund: (None, Grund) (Codex-Audit 11.10.2026, Befund 6).
     Vorher wurde beides zu «Noch kein Serverstand», und die Deploy-Befunde der Dienste verschwanden still. Eine Liste oder Zahl als Wurzel
@@ -1904,7 +1939,11 @@ def server_dienste_block(s, jetzt):
     deploy, deploy_fehler = deploy_lesen()
     def deploy_von(d):
         dp = deploy.get(d["name"])
-        return {"fehler": deploy_fehler} if dp is None and deploy_fehler and deploy_fehler != t("dn.nicht_gemessen") else dp
+        if dp is None and deploy_fehler and deploy_fehler != t("dn.nicht_gemessen"):
+            return {"fehler": deploy_fehler}
+        # BL6: nur der Eintrag desselben Repos ist der Stand dieses Dienstes, ein Eintrag eines anderen Repos unter demselben Namen ist nicht gemessen
+        gleich = isinstance(dp, dict) and isinstance(dp.get("repo"), str) and isinstance(d.get("repo"), str) and db.norm(dp["repo"]) == db.norm(d["repo"])
+        return dp if gleich else None
     PRUEFEN = t("dn.pruefen")
     ng = lambda x: f'<span class="muted" title="{html.escape(x.get("grund") or "")}">{t("dn.nicht_gemessen")}</span>'
     def zeile(d):
@@ -2299,7 +2338,9 @@ def server_staende(k):
 def zielzweig(art, karten):
     """Der Default-Branch, auf den Zweige warten oder hinter dem Dienste laufen (10.10.2026, Audit S17): die Namen der betroffenen Repos,
     ohne Befund die aller Repos, mehrere mit «oder». Vorher stand fest «main», auch bei master oder trunk."""
-    namen = {b["branch"] for k in karten for b in k.get("befunde", ())} if art == "zweige" else {dienst_zweig(e) for k in karten for _, e in server_staende(k)}
+    # Dienste: nur die Zweige der Dienste, die hinter ihrem Zweig liegen; einer mit neuerer Version nennt diese, nie seinen Zweig (BL13)
+    namen = {b["branch"] for k in karten for b in k.get("befunde", ())} if art == "zweige" else \
+        {dienst_zweig(e) for k in karten for _, e in server_staende(k) if not e.get("neuer")}
     namen = namen or {k["branch"] for k in karten}   # ohne Befund (Nullzeile) die Default-Branches der Repos
     return t("oder").join(sorted(namen)) if namen else t("default_branch")
 
@@ -2758,7 +2799,9 @@ def tagesreihen(c, heute, jetzt, n=MIKRO_TAGE):
     aus = {}
     for repo, tag in c.execute(f"SELECT repo, date(zeitstempel_utc, 'localtime') FROM commits WHERE zeitstempel_utc >= ? AND zeitstempel_utc < ? "
                                f"AND {IN_ADRESSEN}", (utc(start), obergrenze(jetzt), *ADRESSEN)):
-        aus.setdefault(repo, [0] * n)[(date.fromisoformat(tag) - start).days] += 1
+        i = (date.fromisoformat(tag) - start).days
+        if 0 <= i < n:   # BL15: nur Tage im Fenster, nie ein negativer Index (ein Zeitstempel mit Offset lag vorher am Rand daneben)
+            aus.setdefault(repo, [0] * n)[i] += 1
     return aus
 
 
@@ -3169,10 +3212,12 @@ def seite(jetzt=None, rueckblick="30", ruhend=False, sprache=None, lang_param=Fa
     sp = sprache or STANDARD
     marke = _blockfehler.set([] if fehler is None else fehler)
     marke_titel = _titelteile.set({})
+    marke_dateien = _dateien.set({})
     try:
         with gilt(sp), fmt.gilt(fmt.waehlen(sp, accept)):
             return _seite(jetzt, rueckblick, ruhend, lang_param, handlung, heute_offen)
     finally:
+        _dateien.reset(marke_dateien)
         _titelteile.reset(marke_titel)
         _blockfehler.reset(marke)
 

@@ -100,6 +100,8 @@ T = {
     "hb.letzter_erfolg": lambda alter: f"last success {alter}",
     "hb.nie_gemessen": "never measured",
     "kurz.abruf": lambda code: f"not fetched, {code}",
+    "kurz.luecke": lambda x, y: f"{fmt.zahl(x)} of {fmt.zahl(y)} commits read",
+    "abruf.luecke": lambda x, y: f"{fmt.zahl(x)} of {fmt.zahl(y)} commits read, {fmt.zahl(y - x)} without a valid author date",
     "stand.teil": lambda abruf, pruef: ", partial: " + ", ".join(([f"{ez(abruf, 'repo', 'repos')} could not be fetched"] if abruf else [])
                                                              + ([f"{ez(pruef, 'check', 'checks')} failed (CI, security)"] if pruef else [])),
     "bf.zweige": lambda n, branch: f"branch waiting on {branch}" if n == 1 else f"branches waiting on {branch}",

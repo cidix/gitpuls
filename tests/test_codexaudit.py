@@ -523,7 +523,8 @@ def c13():
                        ({"tag": "abc1234", "origin_main": "abc1234", "hinter": 0, "bildrelevant": 0, "gleich": True}, True),
                        ({"tag": "abc1234def", "origin_main": "abc1234", "hinter": 0, "bildrelevant": 0}, True)):
         s["dienste"][2]["deploy"] = {**dp, "commits": [], "gemessen": iso(jetzt), "branch": "main"}
-        web.DEPLOY.write_text(json.dumps({s["dienste"][2]["name"]: s["dienste"][2]["deploy"]}))   # die Serverzone liest deploy.json (Befund 45)
+        # die Serverzone liest deploy.json (Befund 45), nur den Eintrag desselben Repos (BL6)
+        web.DEPLOY.write_text(json.dumps({s["dienste"][2]["name"]: {**s["dienste"][2]["deploy"], "repo": s["dienste"][2]["repo"]}}))
         with web.gilt("de"):
             h = web.server_dienste_block(s, jetzt)
         teil = h[h.index("gitpuls-gitpuls-1"):]
@@ -776,7 +777,7 @@ def ba34():
         urllib.request.urlopen = alt
 
 
-@pruefung("ba04", "Bestandsaudit 4: Zeitstempel nach UTC mit Z; leer oder ungültig heisst Commit übersprungen, Repo teilweise, Abrufstand bleibt")
+@pruefung("ba04", "Bestandsaudit 4: Zeitstempel nach UTC mit Z; leer oder ungültig heisst Commit übersprungen, Repo teilweise mit Lücke (NB3)")
 def ba04():
     db, _ = umgebung()
     jetzt = datetime.now(timezone.utc)
@@ -786,9 +787,11 @@ def ba04():
     assert ba_lauf(welt) is None
     with db.verbinden() as c:
         zeit = dict(c.execute("SELECT sha, zeitstempel_utc FROM commits"))
-        stand = {r[0]: r[1:] for r in c.execute("SELECT repo, abgerufen_utc, fehler FROM repos")}
+        stand = {r[0]: r[1:] for r in c.execute("SELECT repo, abgerufen_utc, luecke FROM repos")}
+        teil = c.execute("SELECT teilweise FROM laeufe").fetchone()[0]
     assert zeit == {"a1": iso(t), "b1": iso(t)}, zeit
-    assert stand["o/a"][0] is None and stand["o/a"][1] and stand["o/b"][0] and not stand["o/b"][1], stand
+    # seit NB3 hält der übersprungene Commit den Abrufstand nicht fest: er steht als Lücke in der Repozeile, das Repo ist teilweise gelesen
+    assert stand["o/a"][0] and json.loads(stand["o/a"][1]) == ["a2"] and stand["o/b"][0] and not stand["o/b"][1] and teil == 1, (stand, teil)
 
 
 @pruefung("ba05", "Bestandsaudit 5: Actions-Ergebnis ausdrücklich zugeordnet, alles andere und eine leere Liste bei total_count über 0 nicht gemessen")
@@ -1111,14 +1114,15 @@ def ba14():
 
 # Klasse C: Laufmarke, Knopf und Zustandsfolge.
 
-def ba_knopf(web, code=1, vorher=None):
-    """web.lauf() mit nachgebautem Unterprozess; `vorher` läuft im Unterprozess (etwa ein Timer, der die Marke übernimmt)."""
+def ba_knopf(web, code=1, vorher=None, beginn=None):
+    """web.lauf() mit nachgebautem Unterprozess; `vorher` läuft im Unterprozess (etwa ein Timer, der die Marke übernimmt), `beginn` meldet er wie
+    der Sammler nach seiner Schreibsperre (BL8)."""
     import subprocess as sp
     alt = web.subprocess.run
     def run(*a, **k):
         if vorher:
             vorher()
-        return sp.CompletedProcess(a[0], code, stdout="gitpuls: Frist abgelaufen\n")
+        return sp.CompletedProcess(a[0], code, stdout=(f"Beginn {beginn}\n" if beginn else "") + "gitpuls: Frist abgelaufen\n")
     web.subprocess.run = run
     try:
         web.lauf()
@@ -1135,7 +1139,7 @@ def ba28():
     assert json.loads(web.LAUF.read_text()) == timer, web.LAUF.read_text()
     # die eigene Marke ohne Abschluss bekommt ihn weiterhin
     web.lauf_seit[0] = "2026-12-20T11:00:00Z"
-    ba_knopf(web, 1, lambda: web.LAUF.write_text(json.dumps({"start": "2026-12-20T11:00:00Z", "phase": "holt Repos"})))
+    ba_knopf(web, 1, lambda: web.LAUF.write_text(json.dumps({"start": "2026-12-20T11:00:00Z", "phase": "holt Repos"})), beginn="2026-12-20T11:00:00Z")
     l = json.loads(web.LAUF.read_text())
     assert l["start"] == "2026-12-20T11:00:00Z" and l["fertig"] and l["exit"] == 1, l
 
@@ -1394,7 +1398,9 @@ def ba74():
 @pruefung("ba12", "Bestandsaudit 12: der Lagesatz rechnet aus derselben Menge wie Ring und Kacheln, der Heute-Link nur mit Ziel")
 def ba12():
     db, web = umgebung()
-    jetzt = datetime.now(web.TZ)
+    # feste Uhr am Mittag: mit der echten Uhr fielen die Commits von «vor 30 Minuten» zwischen 00:00 und 00:30 auf gestern
+    jetzt = datetime.now(web.TZ).replace(hour=12, minute=0, second=0, microsecond=0)
+    os.environ["GITPULS_JETZT"] = jetzt.isoformat()
     alt = iso(datetime.now(timezone.utc) - timedelta(days=3))
     with db.verbinden(schreibend=True) as c:
         repo_zeile(c, "o/sichtbar")
@@ -1435,7 +1441,9 @@ def ba72():
 @pruefung("ba11", "Bestandsaudit 11: Codezeilen mit nicht verfügbaren Details stehen als Teilsumme «x von y» in Kachel und Projekt")
 def ba11():
     db, web = umgebung()
-    jetzt = datetime.now(web.TZ)
+    # feste Uhr am Mittag: mit der echten Uhr fielen die Commits von «vor 30 Minuten» zwischen 00:00 und 00:30 auf gestern
+    jetzt = datetime.now(web.TZ).replace(hour=12, minute=0, second=0, microsecond=0)
+    os.environ["GITPULS_JETZT"] = jetzt.isoformat()
     with db.verbinden(schreibend=True) as c:
         repo_zeile(c, "o/a")
         commit(c, "a1", "o/a", jetzt - timedelta(minutes=20))
@@ -1579,6 +1587,407 @@ def ba24():
     h = web.seite(handlung=frozenset({"warn:o/a"}))
     boese = re.findall(r'href="(?!https?://|#|/)[^"]*"', h)
     assert not boese, boese
+
+
+# Letzter Durchgang nach dem Bestätigungslauf über d66bcd0..a099e27: je Befund eine Prüfung «blNN» oder «nbN», rot auf a099e27.
+
+@pruefung("bl01", "BL1: Prüfen und Schreiben der Laufmarke sind ein Schritt unter einer Dateisperre; ein Timer, der dazwischen beginnt, behält seine Marke")
+def bl01():
+    import threading
+    db, _ = umgebung()
+    from app import sammler
+    sammler.LAUF.write_text(json.dumps({"start": "2026-12-20T11:00:00Z", "fertig": "2026-12-20T11:05:00Z", "exit": 0}))
+    echt, gesehen = db.schreiben, []
+    timer = threading.Thread(target=lambda: sammler.merken(start="2026-12-20T12:00:00Z", phase="holt Repos", fertig=None, exit=None))
+    def schreiben(ziel, text):
+        if not gesehen:   # der Abschluss hat geprüft und schreibt gleich: jetzt beginnt der Timer
+            gesehen.append(1)
+            timer.start()
+            timer.join(0.5)
+        echt(ziel, text)
+    db.schreiben = schreiben
+    try:
+        db.marke_abschliessen(sammler.LAUF, "2026-12-20T11:30:00Z", {"start": "2026-12-20T11:30:00Z", "fertig": "2026-12-20T11:40:00Z", "exit": 1})
+    finally:
+        timer.join(5)
+        db.schreiben = echt
+    l = json.loads(sammler.LAUF.read_text())
+    assert l["start"] == "2026-12-20T12:00:00Z" and l["fertig"] is None, l
+
+
+@pruefung("bl02", "BL2: der Fehler eines Laufs mit Beginn 11:59:40 ersetzt nie den Erfolg eines Laufs mit Beginn 11:59:56")
+def bl02():
+    _, _ = umgebung()
+    from app import sammler
+    erfolg = {"start": "2026-12-20T11:59:56Z", "phase": None, "fertig": "2026-12-20T12:00:20Z", "exit": 0, "fehler": None}
+    sammler.LAUF.write_text(json.dumps(erfolg))
+    sammler._lauf.clear()
+    sammler._lauf.update(start="2026-12-20T11:59:40Z", phase="holt Repos")
+    sammler.abschliessen(phase=None, fertig="2026-12-20T12:00:25Z", exit=1, fehler="GitHub 401")
+    assert json.loads(sammler.LAUF.read_text()) == erfolg, sammler.LAUF.read_text()
+    sammler._lauf.clear()
+    sammler._lauf.update(start="2026-12-20T12:01:00Z", phase="holt Repos")
+    sammler.abschliessen(phase=None, fertig="2026-12-20T12:01:30Z", exit=1, fehler="GitHub 401")
+    assert json.loads(sammler.LAUF.read_text())["start"] == "2026-12-20T12:01:00Z", "ein jüngerer Lauf ersetzt die Marke"
+
+
+@pruefung("bl08", "BL8: ein Knopf um 11:59:59, der an der Sperre hinter dem Timer von 12:00:00 wartet, beginnt nach dem Timer; der Abrufstand läuft nie rückwärts")
+def bl08():
+    import subprocess as sp
+    db, web = umgebung()
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("c1", "2026-12-19T10:00:00Z")]}}
+    frisch = lambda pfad, aus: [dict(x, pushed_at="2026-12-20T11:59:00Z") for x in aus] if pfad == "user/repos" else aus
+    os.environ["GITPULS_JETZT"] = "2026-12-20T12:00:00+00:00"   # der Timer hat die Sperre um 12:00:00
+    assert ba_lauf(welt, liste=frisch) is None
+    os.environ["GITPULS_JETZT"] = "2026-12-20T12:00:30+00:00"   # der Knopf bekommt sie danach
+    web.lauf_seit[0] = "2026-12-20T11:59:59Z"   # geklickt um 11:59:59
+    def run(*a, **k):
+        vorher = dict(os.environ)
+        os.environ.update(k.get("env") or {})
+        try:
+            e = ba_lauf(welt, liste=frisch)
+        finally:
+            os.environ.clear()
+            os.environ.update(vorher)
+        return sp.CompletedProcess(a[0], 0 if e is None else 1, stdout="")
+    alt, web.subprocess.run = web.subprocess.run, run
+    try:
+        web.lauf()
+    finally:
+        web.subprocess.run = alt
+    with db.verbinden() as c:
+        laeufe = [r[0] for r in c.execute("SELECT gestartet_utc FROM laeufe ORDER BY beendet_utc, gestartet_utc")]
+        abg, ges = c.execute("SELECT abgerufen_utc, gesehen FROM repos").fetchone()
+    marke = json.loads(web.LAUF.read_text())
+    assert laeufe == ["2026-12-20T12:00:00Z", "2026-12-20T12:00:30Z"] and abg == ges == "2026-12-20T12:00:30Z" and marke["start"] == "2026-12-20T12:00:30Z", \
+        (laeufe, abg, ges, marke)
+
+
+@pruefung("bl03", "BL3: ist weder Inhalt noch Änderungszeit der Laufmarke lesbar, gibt es keine Startsperre, der Status heisst nicht gemessen mit Grund")
+def bl03():
+    _, web = umgebung()
+    class Kaputt:
+        name = "lauf.json"
+        def exists(self): return True
+        def stat(self): raise PermissionError("stat verweigert")
+        def read_text(self): raise PermissionError("lesen verweigert")
+        def with_name(self, n): return Path(tempfile.mkdtemp()) / n
+    class Still:
+        def __init__(self, *a, **k): pass
+        def start(self): pass
+    echt, web.LAUF = web.LAUF, Kaputt()
+    alt, web.threading.Thread = web.threading.Thread, Still
+    try:
+        s = web.lauf_status()
+        code, _ = web.lauf_starten()
+    finally:
+        web.LAUF, web.threading.Thread = echt, alt
+        web.lauf_seit[0] = None
+    assert s["zustand"] == "ungemessen" and s["fehler"] and s["sperre_s"] == 0 and code == 202, (s, code)
+
+
+@pruefung("bl12", "BL12: nach Klick und 202 zeichnet keine ältere Statusantwort und gibt den Knopf nicht frei, auch nicht mit «nicht gemessen»")
+def bl12():
+    import shutil
+    _, web = umgebung()
+    knopf = ba_skript(web, "var kn=document.getElementById('lauf')", "status().then(function(s){if(s.zustand==='laeuft'")
+    ungemessen = {"zustand": "ungemessen", "phase": None, "start": None, "fertig": None, "exit": None, "fehler": "lauf.json unlesbar", "sperre_s": 0}
+    # Seite lädt (Status 1 offen), Klick, 202; danach kommt die ältere Antwort 1 mit «nicht gemessen» an
+    schritte = [["klick"], ["post", {"gestartet": "2026-12-20T10:00:00Z"}, None, 202], ["status", ungemessen]]
+    r = subprocess.run([shutil.which("node"), "-e", BA_HARNISCH.replace("SKRIPT", knopf), json.dumps(schritte)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    e = json.loads(r.stdout)
+    assert e["laeuft"] and e["info"].startswith("running since"), e
+
+
+@pruefung("bl04", "BL4: eine Migration rechnet gespeicherte Zeitstempel mit Offset einmal nach UTC um, der Upsert ersetzt einen abweichenden")
+def bl04():
+    db, _ = umgebung()
+    from app import sammler
+    c = db.verbinden(schreibend=True)
+    c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse) VALUES ('a1', 'o/a', '2026-12-14T00:30:00+02:00', 'dev@example.org')")
+    c.execute("PRAGMA user_version = 1")   # Stand einer Datenbank vor dieser Migration
+    c.commit()
+    c.close()
+    for _ in range(2):   # idempotent
+        db.verbinden(schreibend=True).close()
+    with db.verbinden() as c:
+        assert c.execute("SELECT zeitstempel_utc FROM commits").fetchone()[0] == "2026-12-13T22:30:00Z"
+    c = db.verbinden(schreibend=True)
+    c.execute("UPDATE commits SET zeitstempel_utc = '2026-12-14T00:30:00+02:00'")
+    c.commit()
+    sammler.festschreiben(c, [("a1", "o/a", "2026-12-13T22:30:00Z", "dev@example.org", None, "x", 1)])
+    assert c.execute("SELECT zeitstempel_utc FROM commits").fetchone()[0] == "2026-12-13T22:30:00Z"
+    c.close()
+
+
+@pruefung("bl15", "BL15: ein Commit 2026-12-14T00:30:00+02:00 in einem gelöschten Repo bricht keinen Block; Tage nur im Fenster, bei Summe 0 kein Anteil")
+def bl15():
+    db, web = umgebung()
+    os.environ["GITPULS_JETZT"] = "2026-12-20T12:00:00+01:00"
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff, eltern) "
+                  "VALUES ('g1', 'o/geloescht', '2026-12-14T00:30:00+02:00', 'dev@example.org', 'x', 1)")
+    fehler = []
+    web.seite(fehler=fehler)   # derselbe Aufbau wie GET /gesund
+    assert not fehler, fehler
+    with db.verbinden() as c:
+        heute = web.db.jetzt(web.TZ).date()
+        assert all(len(v) == 7 for v in web.tagesreihen(c, heute, web.db.jetzt(web.TZ), 7).values())
+
+
+@pruefung("bl11", "BL11: die Korrektur zu dateien_versuche hängt an einem eigenen Marker und läuft auch nach einem Abbruch unter der alten Fassung nach")
+def bl11():
+    db, _ = umgebung()
+    c = db.verbinden(schreibend=True)
+    c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, dateien_geladen) VALUES ('a1', 'o/a', '2026-12-13T10:00:00Z', 'dev@example.org', 1)")
+    c.execute("PRAGMA user_version = 1")   # Spalte angelegt, Korrektur nie gelaufen (Abbruch unter der alten Fassung)
+    c.commit()
+    c.close()
+    db.verbinden(schreibend=True).close()
+    with db.verbinden() as c:
+        assert c.execute("SELECT dateien_geladen FROM commits").fetchone()[0] is None
+
+
+@pruefung("bl05", "BL5: jede Netzausnahme (Zeitüberschreitung, Verbindungsabbruch, unvollständige Antwort, TLS) ist ein Netzfehler, der den Lauf stoppt")
+def bl05():
+    import http.client
+    import io
+    import socket
+    import ssl
+    import urllib.request
+    umgebung()
+    from app import github
+    os.environ["GITHUB_TOKEN"] = "t"
+    class Liest(io.BytesIO):
+        headers = {}
+        def __init__(self, e): self.e = e
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, *a): raise self.e
+    alt = urllib.request.urlopen
+    try:
+        for fehler in (TimeoutError("timed out"), socket.timeout("timed out"), ConnectionResetError(104, "reset"), http.client.IncompleteRead(b"{"),
+                       ssl.SSLError("bad record mac"), http.client.RemoteDisconnected("closed")):
+            for beim in ("oeffnen", "lesen"):
+                urllib.request.urlopen = ba_urlopen(fehler if beim == "oeffnen" else Liest(fehler))
+                try:
+                    github.holen("repos/o/a/commits")
+                    raise AssertionError((fehler, beim, "kein Fehler"))
+                except github.GitHubFehler as e:
+                    assert e.global_, (fehler, beim)
+    finally:
+        urllib.request.urlopen = alt
+
+
+@pruefung("bl14", "BL14: Token- und Fassungsmessung stoppen bei 401, Ratenlimit und Netzfehler; ein anderer Fehler trifft nur ihre Messung")
+def bl14():
+    umgebung()
+    from app import github, sammler
+    def fehler(status, global_):
+        e = github.GitHubFehler(f"GitHub {status}")
+        e.status, e.global_ = status, global_
+        return e
+    alt = github.holen
+    try:
+        for e in (fehler(401, True), fehler(403, True), fehler(None, True)):
+            def holen(pfad, params=None, leer_bei_409=False, e=e):
+                raise e
+            github.holen = holen
+            for messung in (sammler.token_messen, sammler.fassung_messen):
+                try:
+                    messung()
+                    raise AssertionError((messung.__name__, e.status, "geschluckt"))
+                except github.GitHubFehler as f:
+                    assert f is e
+        def nur_hier(pfad, params=None, leer_bei_409=False):
+            raise fehler(404, False)
+        github.holen = nur_hier
+        sammler.token_messen()
+        sammler.fassung_messen()
+    finally:
+        github.holen = alt
+
+
+@pruefung("bl09", "BL9: eine Lücke im Erstimport steht mit import_seite in der Repozeile; ein 503 auf Seite 2 verliert sie nicht, das Repo bleibt teilweise")
+def bl09():
+    db, web = umgebung()
+    from app import github, sammler
+    alt = datetime.now(timezone.utc) - timedelta(days=60)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [(f"c{i:03d}", "" if i == 5 else iso(alt - timedelta(hours=i))) for i in range(150)]}}
+    def seite2(nr):
+        if nr == 2:
+            e = github.GitHubFehler("GitHub 503 auf repos/o/a/commits")
+            e.status, e.meldung, e.global_ = 503, "Service Unavailable", False
+            raise e
+    os.environ["GITPULS_JETZT"] = iso(datetime.now(timezone.utc) - timedelta(minutes=2))
+    sammeln(sammler, welt, [], uhr={"o/a": seite2})
+    os.environ["GITPULS_JETZT"] = iso(datetime.now(timezone.utc))
+    sammeln(sammler, welt, [])
+    with db.verbinden() as c:
+        teil = [r[0] for r in c.execute("SELECT teilweise FROM laeufe ORDER BY gestartet_utc")]
+        abg = c.execute("SELECT abgerufen_utc FROM repos").fetchone()[0]
+    assert abg and teil[-1] == 1, ("die Lücke von Seite 1 ging verloren", teil, abg)
+    hb = web.seite()
+    hb = hb[hb.index('id="handlung"'):]
+    assert "149 von 150" in hb, hb[:800]
+
+
+@pruefung("nb3", "NB3: ein Commit mit dauerhaft leerem Datum hält den Erstimport nie fest, das Repo zeigt die Lücke als «x von y»")
+def nb3():
+    db, web = umgebung()
+    from app import sammler
+    alt = datetime.now(timezone.utc) - timedelta(days=60)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [(f"c{i:03d}", "" if i == 120 else iso(alt - timedelta(hours=i))) for i in range(150)]}}
+    sammeln(sammler, welt, [])
+    with db.verbinden() as c:
+        abg, seite = c.execute("SELECT abgerufen_utc, import_seite FROM repos").fetchone()
+        n = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+        teil = c.execute("SELECT teilweise FROM laeufe").fetchone()[0]
+    assert abg and seite is None and n == 149 and teil == 1, (abg, seite, n, teil)
+    h = web.seite()
+    assert "149 von 150" in h[h.index('id="handlung"'):], h[h.index('id="handlung"'):][:800]
+
+
+@pruefung("bl10", "BL10: Authorization bleibt bei einer Weiterleitung auf api.github.com und fällt bei jedem anderen Host weg")
+def bl10():
+    import io
+    import urllib.request
+    import urllib.response
+    from email.message import Message
+    umgebung()
+    from app import github
+    os.environ["GITHUB_TOKEN"] = "geheim"
+    gesehen, ziel = [], [None]
+    def https_open(self, req):
+        gesehen.append((req.full_url, req.get_header("Authorization")))
+        h = Message()
+        if req.full_url.startswith("https://api.github.com/repos/o/alt"):
+            h["Location"] = ziel[0]
+            r = urllib.response.addinfourl(io.BytesIO(b""), h, req.full_url, 301)
+        else:
+            r = urllib.response.addinfourl(io.BytesIO(b'{"id": 1}'), h, req.full_url, 200)
+        r.msg = "x"
+        return r
+    alt = urllib.request.HTTPSHandler.https_open
+    urllib.request.HTTPSHandler.https_open = https_open
+    try:
+        for z, mit in (("https://api.github.com/repositories/1", True), ("https://umweg.example/repositories/1", False)):
+            ziel[0] = z
+            gesehen.clear()
+            github.holen("repos/o/alt")
+            assert gesehen[0][1] == "Bearer geheim" and gesehen[1][0] == z and (gesehen[1][1] == "Bearer geheim") == mit, gesehen
+    finally:
+        urllib.request.HTTPSHandler.https_open = alt
+
+
+@pruefung("bl06", "BL6: das Dienstdetail nimmt einen Eintrag aus deploy.json nur, wenn dessen Repo dem Repo des Dienstes entspricht")
+def bl06():
+    _, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    d0 = s["dienste"][0]
+    web.SERVER.write_text(json.dumps(s))
+    web.DEPLOY.write_text(json.dumps({d0["name"]: {"repo": "fremd/anderes", "tag": "abc1234", "origin_main": "def5678", "branch": "main", "hinter": 3,
+                                                   "bildrelevant": 3, "commits": [], "gemessen": web.iso_utc()}}))
+    h = web.server_dienste_block(s, datetime.now(timezone.utc))
+    dienst = next(x for x in h.split('<details class="dienst">') if f'translate="no">{d0["name"]}<' in x)
+    stand = dienst[dienst.index("Deploy-Stand"):][:200]
+    assert "abc1234" not in stand and "nicht gemessen" in stand, stand
+
+
+@pruefung("bl17", "BL17: jede Antwort liest deploy.json und server.json genau einmal")
+def bl17():
+    db, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    web.SERVER.write_text(json.dumps(s))
+    web.DEPLOY.write_text(json.dumps({}))
+    zaehler = {}
+    class Zaehlend(type(web.SERVER)):
+        def read_text(self, *a, **k):
+            zaehler[self.name] = zaehler.get(self.name, 0) + 1
+            return super().read_text(*a, **k)
+    web.SERVER, web.DEPLOY = Zaehlend(web.SERVER), Zaehlend(web.DEPLOY)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, s["dienste"][0]["repo"])
+    web.seite()
+    assert zaehler == {"server.json": 1, "deploy.json": 1}, zaehler
+
+
+@pruefung("bl13", "BL13: der Handlungsbedarf trennt je Dienst Rückstand hinter seinem Zweig und neuere Version")
+def bl13():
+    db, web = umgebung()
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    s["dienste"] = [dict(s["dienste"][0], name="web", repo="o/a"), dict(s["dienste"][0], name="api", repo="o/a")]
+    web.SERVER.write_text(json.dumps(s))
+    stand = lambda **k: {"repo": "o/a", "tag": "abc1234", "origin_main": "def5678", "commits": [], "gemessen": web.iso_utc(), **k}
+    web.DEPLOY.write_text(json.dumps({"web": stand(branch="staging", hinter=2, bildrelevant=2),
+                                      "api": stand(branch="main", hinter=1, bildrelevant=1, neuer="2.0.0")}))
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+    with db.verbinden() as c:
+        karten = web.projekte(c, jetzt.date(), jetzt)
+    text = web.art_text("server", "bf.server", 2, karten)
+    assert "staging" in text and "v2.0.0" in text and "main" not in text, text
+
+
+@pruefung("bl16", "BL16: ein Dienstlink ohne Schema bleibt ein Link, abgewiesen werden nur andere Schemata als http und https")
+def bl16():
+    _, web = umgebung()
+    for link in ("/status", "//intern.example/x", "https://a.example/"):
+        assert f'href="{link}"' in web.oeffnen_link(link, "d"), link
+    for link in ("javascript:alert(1)", " javascript:alert(1)", "java\tscript:alert(1)", "data:text/html,x"):
+        assert "href" not in web.oeffnen_link(link, "d"), link
+
+
+@pruefung("bl07", "BL7: der Demodatensatz schreibt den Deploy-Stand von gitpuls in deploy.json, beide Szenen zeigen ihn")
+def bl07():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("demodaten", WURZEL / "demo" / "demodaten.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    tmp = Path(tempfile.mkdtemp())
+    for szene in demo.SZENEN:
+        demo.schreiben(tmp / szene, szene)
+        u = json.loads((tmp / szene / "umgebung.json").read_text())
+        h = subprocess.run([sys.executable, "-c", "from app import web; print(web.seite(sprache='de'))"], cwd=WURZEL, capture_output=True, text=True,
+                           check=True, env={**os.environ, **u}).stdout
+        dienst = next(x for x in h.split('<details class="dienst">') if 'translate="no">gitpuls<' in x)
+        stand = dienst[dienst.index("Stand"):][:300]
+        assert "4e1b7d2" in stand and "nicht gemessen" not in stand, (szene, stand)
+
+
+@pruefung("nb1", "NB1: ein Zweigname, der kein Text ist, trifft nur sein Repo als Teilerfolg, der Lauf läuft weiter")
+def nb1():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))], "zweige": ["z"]},
+            "o/b": {"id": 2, "branch": "main", "commits": [("b1", iso(jetzt - timedelta(days=1)))]}}
+    kaputt = lambda pfad, aus: [{"name": ["z"], "commit": {"sha": "kz"}}] if pfad == "repos/o/a/branches" else aus
+    e = ba_lauf(welt, liste=kaputt)
+    assert e is None, repr(e)
+    with db.verbinden() as c:
+        fehler = dict(c.execute("SELECT repo, fehler FROM repos"))
+        geprueft = {r[0] for r in c.execute("SELECT repo FROM pruefungen")}
+        teil = c.execute("SELECT teilweise FROM laeufe").fetchone()[0]
+    assert fehler["o/a"] and not fehler["o/b"] and geprueft == {"o/a", "o/b"} and teil == 1, (fehler, geprueft, teil)
+
+
+@pruefung("nb2", "NB2: author und committer eines Commits gehen durch einen Helfer, ein author in anderer Form trifft nie das Repo")
+def nb2():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))]}}
+    fremd = lambda pfad, aus: [dict(x, author="jemand") for x in aus] if pfad == "repos/o/a/commits" else aus
+    assert ba_lauf(welt, liste=fremd) is None
+    with db.verbinden() as c:
+        n = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+        fehler = c.execute("SELECT fehler FROM repos").fetchone()[0]
+    assert n == 1 and fehler is None, (n, fehler)
 
 
 if __name__ == "__main__":

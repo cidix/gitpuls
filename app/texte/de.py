@@ -92,6 +92,8 @@ T = {
     "hb.letzter_erfolg": lambda alter: f"letzter Erfolg {alter}",
     "hb.nie_gemessen": "noch nie gemessen",
     "kurz.abruf": lambda code: f"nicht abrufbar, {code}",
+    "kurz.luecke": lambda x, y: f"{fmt.zahl(x)} von {fmt.zahl(y)} Commits gelesen",
+    "abruf.luecke": lambda x, y: f"{fmt.zahl(x)} von {fmt.zahl(y)} Commits gelesen, {fmt.zahl(y - x)} ohne gültiges Autordatum",
     "stand.teil": lambda abruf, pruef: ", Teilerfolg: " + ", ".join(([f"{ez(abruf, 'Repo', 'Repos')} nicht abrufbar"] if abruf else [])
                                                                + ([f"{ez(pruef, 'Prüfabfrage', 'Prüfabfragen')} gescheitert (CI, Sicherheit)"] if pruef else [])),
     "bf.zweige": lambda n, branch: f"Zweig wartet auf {branch}" if n == 1 else f"Zweige warten auf {branch}",

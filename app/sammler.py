@@ -5,7 +5,6 @@ Erstbefüllung mit --alles, sonst je Repo inkrementell ab dessen Abrufstand
 wird bei der Abfrage. Aufruf: GITHUB_TOKEN=... python -m app.sammler [--alles]
 """
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -28,16 +27,20 @@ _lauf = {}
 
 def merken(**k):
     """Zustand dieses Laufs (start, phase, fertig, exit, fehler, neu) neben die Datenbank. Der Sammler
-    schreibt ihn selbst, damit auch die Läufe des Timers dort erscheinen, nicht nur die per Knopf."""
+    schreibt ihn selbst, damit auch die Läufe des Timers dort erscheinen, nicht nur die per Knopf. Unter der Sperre der Marke (BL1), damit kein
+    Abschluss zwischen seinem Prüfen und Schreiben über diesen Stand schreibt."""
     _lauf.update(k)
-    db.schreiben(LAUF, json.dumps(_lauf))
+    with db.marke_sperre(LAUF):
+        db.schreiben(LAUF, json.dumps(_lauf))
 
 
 def abschliessen(**k):
-    """Den Abschluss eines abgebrochenen Laufs in die Marke, nur solange sie ihm gehört (db.marke_abschliessen, Befund 28): ein Lauf, der an der
-    Sperre auf einen anderen wartete und an der Frist scheiterte, überschreibt dessen Marke nicht."""
+    """Den Abschluss eines abgebrochenen Laufs in die Marke, nach der Regel von db.marke_abschliessen (Befund 28, BL2): sein Beginn ist der Start
+    nach der Schreibsperre; ein Lauf, der die Sperre nie bekam, hat keinen und überschreibt nie die Marke eines laufenden."""
+    beginn = _lauf.get("start")
     _lauf.update(k)
-    db.marke_abschliessen(LAUF, _lauf.get("start"), _lauf)
+    _lauf["start"] = beginn or _lauf.get("fertig") or jetzt()
+    db.marke_abschliessen(LAUF, beginn, _lauf)
 
 
 def jetzt():
@@ -67,13 +70,16 @@ def _zusammen(a, b):
     return {**a, **{k: _zusammen(a[k], v) if isinstance(a.get(k), dict) and isinstance(v, dict) else v for k, v in b.items() if v is not None}}
 
 
-def entdoppeln(eintraege, schluessel):
+def entdoppeln(eintraege, schluessel, pfad="eine Liste von GitHub"):
     """Die Einträge einer Liste über Seitengrenzen je `schluessel` einmal, feldweise zusammengeführt, in der Reihenfolge des ersten Auftretens
     (Bestandsaudit 20.12.2026, Befunde 7 und 31). Rückt eine Liste zwischen zwei Seiten, steht ein Eintrag zweimal da; vorher brach das
-    zweite Einfügen in warnungen oder zweige den ganzen Lauf mit IntegrityError ab."""
+    zweite Einfügen in warnungen oder zweige den ganzen Lauf mit IntegrityError ab. Ein Schlüssel, der weder Text noch Zahl ist, ist eine
+    gescheiterte Abfrage von `pfad` (NB1): vorher brach ein Zweigname als Liste den ganzen Lauf mit TypeError."""
     aus = {}
     for e in eintraege:
         k = e.get(schluessel)
+        if not isinstance(k, (str, int)) or isinstance(k, bool):
+            raise github.ungueltig(pfad, f"eine Liste mit {schluessel} als Text oder Zahl", e)
         aus[k] = _zusammen(aus[k], e) if k in aus else e
     return list(aus.values())
 
@@ -136,7 +142,7 @@ def warnungen_von(fn):
         aus += j
         weiter = re.search(r'[?&]after=([^&>]+)[^>]*>;\s*rel="next"', kopf.get("Link") or "")
         if not weiter:
-            return entdoppeln(aus, "number")   # Befund 7: eine Warnung, die auf zwei Seiten steht, zählt einmal
+            return entdoppeln(aus, "number", f"repos/{fn}/dependabot/alerts")   # Befund 7: eine Warnung, die auf zwei Seiten steht, zählt einmal
         params = {**params, "after": unquote(weiter.group(1))}   # der Link trägt ihn kodiert, holen() kodiert ihn wieder (Audit S5)
 
 
@@ -253,7 +259,11 @@ def token_messen():
         if not (isinstance(ablauf, str) or ablauf is None and isinstance(j, dict) and isinstance(j.get("resources"), dict)):
             raise github.ungueltig("rate_limit", "ein Objekt mit resources oder der Kopf mit dem Ablauf", ablauf if ablauf is not None else j)
         db.schreiben(TOKEN, json.dumps({"ablauf": ablauf, "gemessen": jetzt()}))
-    except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
+    except github.GitHubFehler as e:   # BL14: 401, Ratenlimit und Netz stoppen den Lauf wie jede andere Abfrage
+        if e.global_:
+            raise
+        print(f"Ablauf des Tokens nicht gemessen, {e}")
+    except Exception as e:   # noqa: BLE001, ein anderer Fehler trifft nur diese Messung
         print(f"Ablauf des Tokens nicht gemessen, {type(e).__name__}: {e}")
 
 
@@ -271,7 +281,11 @@ def fassung_messen():
         if hoechste is None:
             raise ValueError("kein Tag der Form v<Zahl>.<Zahl>.<Zahl>")
         db.schreiben(FASSUNG, json.dumps({"neueste": ".".join(map(str, hoechste)), "gemessen": jetzt()}))
-    except (Exception, github.GitHubFehler) as e:   # noqa: BLE001, GitHubFehler ist SystemExit; eine Messung am Rand reisst den Lauf nicht mit
+    except github.GitHubFehler as e:   # BL14 wie token_messen
+        if e.global_:
+            raise
+        print(f"Neueste Fassung nicht gemessen, {e}")
+    except Exception as e:   # noqa: BLE001
         print(f"Neueste Fassung nicht gemessen, {type(e).__name__}: {e}")
 
 
@@ -279,14 +293,14 @@ def utc_text(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def utc_zeit(text):
-    """Ein Zeitstempel aus einer GitHub-Antwort als UTC mit Z (Bestandsaudit 20.12.2026, Befund 4), None für leer, ungültig oder ohne Zone. Eine
-    Stelle für Commits, Zweigköpfe, Actions-Läufe und Warnungen: die Datenbank vergleicht Zeitstempel als Text, «+02:00» stünde falsch."""
-    try:
-        d = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError):
-        return None
-    return utc_text(d.astimezone(timezone.utc)) if d.tzinfo else None
+utc_zeit = db.utc_zeit   # Commits, Zweigköpfe, Actions-Läufe und Warnungen; dieselbe Stelle wie die Migration der Zeitstempel (BL4)
+
+
+def person(objekt, rolle):
+    """author oder committer eines Commits als Objekt, {} in jeder anderen Form (Befund 3, NB2): ein Wert, der kein Objekt ist, trifft nie das
+    Repo. Eine Stelle für jeden Zugriff auf author und committer im Sammler."""
+    v = objekt.get(rolle) if isinstance(objekt, dict) else None
+    return v if isinstance(v, dict) else {}
 
 
 def faellig(versuche, versucht, jetzt_):
@@ -373,10 +387,15 @@ def main(alles=False, ende=None):
     # Eine Frist ab Laufbeginn für Warten und Werk (26.09.2026), db.LAUFFRIST_S, live 600 s.
     ende = db.frist() if ende is None else ende
     with db.schreibsperre(ende):
+        # Beginn des Laufs ist der Zeitpunkt nach dem Erwerb der Sperre, nie der Klick (BL1, BL8): Laufmarke, laeufe, gesehen und abgerufen_utc
+        # nehmen ihn. Ein Knopf, der hinter dem Timer wartete, beginnt nach ihm. Die Zeile «Beginn» liest app/web.py für seinen Abschluss.
+        start = jetzt()
+        print(f"Beginn {start}", flush=True)
+        merken(start=start, phase="holt Repos", fertig=None, exit=None, fehler=None, neu=None)
         c = db.verbinden(schreibend=True)
         github.FRIST_ENDE = ende   # holen wartet am Ratenlimit, solange es in die Frist passt
         try:
-            werk(c, alles, ende)
+            werk(c, alles, ende, start)
         except github.GitHubFehler:
             c.commit()   # am Ratenlimit oder Netz: Zweige und Prüfungen der fertigen Repos bleiben, der nächste Lauf setzt fort (10.10.2026)
             raise
@@ -388,7 +407,7 @@ def main(alles=False, ende=None):
 def gesperrte_zahl(c, start):
     """Repos, die dieser Lauf mit einem Fehler zurückliess: Commits, Zweige oder Codezeilen (repos.fehler) und seit 03.10.2026 auch CI
     oder Sicherheit (pruefungen.*_fehler), je Repo einmal. Jeder Fehler macht den Lauf zum Teilerfolg."""
-    return c.execute("SELECT COUNT(*) FROM repos r WHERE r.gesehen = ? AND (r.fehler IS NOT NULL OR EXISTS (SELECT 1 FROM pruefungen p "
+    return c.execute("SELECT COUNT(*) FROM repos r WHERE r.gesehen = ? AND (r.fehler IS NOT NULL OR r.luecke IS NOT NULL OR EXISTS (SELECT 1 FROM pruefungen p "
                      "WHERE p.repo = r.repo AND p.gesehen = ? AND (p.ci_fehler IS NOT NULL OR p.sicher_fehler IS NOT NULL)))", (start, start)).fetchone()[0]
 
 
@@ -417,32 +436,44 @@ def commit_zeile(fn, x):
     utc_zeit, ist es leer oder ungültig, liefert die Funktion None, der Commit ist übersprungen und das Repo teilweise gelesen (Befund 4); fehlt
     parents, ist die Elternzahl unbekannt (None), und eine gespeicherte bleibt (Befund 1)."""
     try:
-        k = x["commit"]
-        eltern = x.get("parents")
-        zeile = (x["sha"], fn, utc_zeit(k["author"].get("date")), k["author"]["email"], (x.get("author") or {}).get("login"),
+        k, eltern = x["commit"], x.get("parents")
+        autor = person(k, "author")   # NB2: über den Helfer, ein author in anderer Form trifft nie das Repo
+        zeile = (x["sha"], fn, utc_zeit(autor.get("date")), autor["email"], person(x, "author").get("login"),
                  db.betreff(k["message"]), len(eltern) if isinstance(eltern, list) else None)
     except (KeyError, TypeError, AttributeError) as e:
         raise github.ungueltig(f"repos/{fn}/commits", "eine Liste von Commits", x) from e
     if not isinstance(zeile[0], str):
         raise github.ungueltig(f"repos/{fn}/commits", "eine Liste von Commits mit sha", x)
     return zeile if zeile[2] else None
+
+
+def festschreiben(c, zeilen):
+    """Commits als Upsert, ohne Commit der Transaktion (der Aufrufer schreibt den Stand des Repos im selben Schritt): Betreff und Zahl der Eltern
+    werden auch für bekannte Commits nachgetragen, ein abweichend gespeicherter Zeitstempel weicht dem normalisierten (BL4). Liefert die Zahl
+    der neuen Zeilen."""
+    vorher = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+    c.executemany("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, autor_login, betreff, eltern) VALUES (?,?,?,?,?,?,?) "
+                  "ON CONFLICT(sha) DO UPDATE SET betreff = excluded.betreff, eltern = COALESCE(excluded.eltern, commits.eltern), "
+                  "zeitstempel_utc = excluded.zeitstempel_utc", zeilen)
+    return c.execute("SELECT COUNT(*) FROM commits").fetchone()[0] - vorher
+
+
 UEBERLAPPUNG = timedelta(days=7)   # Commits werden über den sha nur einmal gespeichert; die Überlappung fängt spät gepushte ältere Commits
 
 
-def werk(c, alles, ende=None):
+def werk(c, alles, ende=None, start=None):
     ende = db.frist() if ende is None else ende
     def frist(wo):
         """Frist abgelaufen: was geholt ist, festschreiben, dann mit lesbarer Meldung enden (keine Laufzeile, kein voller Erfolg)."""
         if time.monotonic() >= ende:
             c.commit()
             db.frist_pruefen(ende, wo)
-    # Ein Knopflauf bringt seinen Start mit (GITPULS_LAUF_START, Befund 28), damit seine Marke als seine erkennbar ist.
-    start = os.environ.get("GITPULS_LAUF_START") or jetzt()
+    start = start or jetzt()   # main setzt ihn nach der Schreibsperre (BL1)
     merken(start=start, phase="holt Repos", fertig=None, exit=None, fehler=None, neu=None)
     token_messen()
     fassung_messen()
     # Befund 31: ein Repo, das auf zwei Seiten steht, zählt einmal, nach seiner GitHub-ID
-    gelesen = entdoppeln(list(github.alle_seiten("user/repos", {"affiliation": "owner", "per_page": 100})), "id")
+    gelesen = entdoppeln(list(github.alle_seiten("user/repos", {"affiliation": "owner", "per_page": 100})), "id", "user/repos")
     # Typprüfung der Repo-Liste (Codex-Audit 11.10.2026): ein Eintrag ohne Name, ID oder Default-Branch ist eine gescheiterte Abfrage des Laufs,
     # nie ein Repo weniger; ohne das hätte die Karenz ein solches Repo still ausgeblendet.
     for r in gelesen:
@@ -486,21 +517,21 @@ def werk(c, alles, ende=None):
         try:
             github.objekt(f"repositories/{nr}", id=int)
         except github.GitHubFehler as e:
+            if e.global_:   # BL5: Netz, 401 und Ratenlimit stoppen den Lauf wie jede andere Abfrage
+                raise
             if e.status == 404:
                 c.execute("DELETE FROM repos WHERE repo = ?", (alt,))
                 print(f"gelöscht: {alt} (GitHub-ID {nr} antwortet 404), Commits bleiben", flush=True)
-        except OSError:
-            pass
     # Abrufstand je Repo (03.10.2026, Codex-Audit), gelesen nach den Umbenennungen, die ihn mitnehmen. Bis dahin galt für alle Repos ein
     # Fenster ab MAX(zeitstempel_utc) minus sieben Tage: ein einziger Commit mit Autordatum in der Zukunft schob es für alle Repos über
     # jetzt hinaus, und ein erstmals sichtbares älteres Repo wurde nie ganz gelesen. Jetzt: ohne Abrufstand oder mit anderem
     # Default-Branch als beim letzten Abruf ganz, sonst ab dem eigenen Stand minus UEBERLAPPUNG. Ein entarchiviertes oder wieder
     # sichtbares Repo setzt bei seinem Stand fort; ein abgewiesenes behält seinen, bis ein Abruf gelingt.
     stand = {zeile[0]: zeile[1:] for zeile in
-             c.execute("SELECT repo, abgerufen_utc, abruf_branch, import_seite, import_start, import_kopf, import_id FROM repos")}
+             c.execute("SELECT repo, abgerufen_utc, abruf_branch, import_seite, import_start, import_kopf, import_id, luecke FROM repos")}
     def seit_von(r):
         """since für die Commitliste, None heisst ganz holen."""
-        abg, br = stand.get(r["full_name"], (None,) * 6)[:2]
+        abg, br = stand.get(r["full_name"], (None,) * 7)[:2]
         if alles or not abg or br != r["default_branch"]:
             return None
         return utc_text(datetime.fromisoformat(abg.replace("Z", "+00:00")) - UEBERLAPPUNG)
@@ -517,14 +548,15 @@ def werk(c, alles, ende=None):
     behalten = set()   # Repos, deren Fehler dieser Lauf stehen lässt, ohne dass ihre Zweige ausfallen (Befund 4)
     neu = 0
 
-    def festschreiben(zeilen):
-        """Eine Seite Commits als Upsert, sofort festgeschrieben: Betreffzeile und Zahl der Eltern werden auch für bekannte Commits
-        nachgetragen (Erstbefüllung mit --alles). Liefert die Zahl der neuen Zeilen."""
-        vorher = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
-        c.executemany("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, autor_login, betreff, eltern) VALUES (?,?,?,?,?,?,?) "
-                      "ON CONFLICT(sha) DO UPDATE SET betreff = excluded.betreff, eltern = COALESCE(excluded.eltern, commits.eltern)", zeilen)
+    def seite_schreiben(fn, zeilen, luecke, naechste=None):
+        """Eine Seite Commits und der Stand des Repos in EINER Transaktion (BL9): die Lücke (Commits ohne gültiges Autordatum) und beim Erstimport
+        die nächste Seite. Vorher stand die Lücke nur im Speicher, und ein 503 auf der Folgeseite verlor sie, obwohl import_seite schon weiter war."""
+        n_ = festschreiben(c, zeilen)
+        c.execute("UPDATE repos SET luecke = ? WHERE repo = ?", (json.dumps(sorted(luecke)) if luecke else None, fn))
+        if naechste:
+            c.execute("UPDATE repos SET import_seite = ? WHERE repo = ?", (naechste, fn))
         c.commit()
-        return c.execute("SELECT COUNT(*) FROM commits").fetchone()[0] - vorher
+        return n_
 
     # Je Seite festgeschrieben und der Abrufstand je Repo direkt nach dessen vollständigem Abruf (10.10.2026, Audit B4). Vorher kam der
     # Stand erst am Ende des Gesamtlaufs, und die Frist galt nur vor jedem Repo: ein Fristabbruch liess auch fertig geholte Repos ohne
@@ -543,7 +575,7 @@ def werk(c, alles, ende=None):
         frist(f"beim Holen der Commits von {fn}")
         merken(phase=f"holt {fn}")
         seit = seit_von(r)
-        _, br_alt, seite_alt, istart, kopf, iid = stand.get(fn, (None,) * 6)
+        _, br_alt, seite_alt, istart, kopf, iid, luecke_alt = stand.get(fn, (None,) * 7)
         # Die Fortsetzung gilt nur für dasselbe Repo (GitHub-ID) und denselben Kopf (Bestätigungslauf zum Codex-Audit, 11.10.2026): der Import
         # blättert gegen den beim Start festgehaltenen Kopf (sha der Commitliste), seine Seiten verschieben sich damit nicht. Ist der Kopf
         # nicht mehr abrufbar (Force-Push) oder ist es ein anderes Repo unter demselben Namen (gelöscht und neu angelegt), beginnt der Import
@@ -559,17 +591,18 @@ def werk(c, alles, ende=None):
             gesperrt.add(fn)
             repo_fehler(c, fn, e, start)
             continue
+        luecke = set(json.loads(luecke_alt)) if luecke_alt else set()
         if fortsetzen:
             erste = seite_alt
-        elif seit is None:
-            istart, kopf = start, None
-            c.execute("UPDATE repos SET abgerufen_utc = NULL, abruf_branch = ?, import_seite = 1, import_start = ?, import_kopf = NULL, import_id = ? "
-                      "WHERE repo = ?", (r["default_branch"], start, r["id"], fn))
+        elif seit is None:   # ein Erstimport von vorn liest jeden Commit neu, die alte Lücke gilt nicht mehr
+            istart, kopf, luecke = start, None, set()
+            c.execute("UPDATE repos SET abgerufen_utc = NULL, abruf_branch = ?, import_seite = 1, import_start = ?, import_kopf = NULL, import_id = ?, "
+                      "luecke = NULL WHERE repo = ?", (r["default_branch"], start, r["id"], fn))
             c.commit()
         # Ein neuer Default-Branch wird ganz geholt, die Commits des alten bleiben und zählen weiter (bekannte Grenze). Die Neuzuordnung aus
         # dem Audit (S4, 65f47a1) ist am 10.10.2026 zurückgenommen: ein sha gehört nur einem Repo (S1, nicht gebaut), sie löschte damit einen
         # Commit, den ein zweites Repo auf seinem Default-Branch trägt, und ein Abbruch mitten im Wechsel liess einen gemischten Bestand.
-        puffer, n, abgerufen, seite, fertig, auf_seite, luecke = [], 0, 0, erste, True, 0, 0
+        puffer, n, abgerufen, seite, fertig, auf_seite = [], 0, 0, erste, True, 0
         try:
             # Seite 1 kommt ohne sha, ihr erster Commit ist der Anker; danach blättert jeder Abruf mit sha=Anker weiter, ein Erstimport wie ein
             # Abruf ab since (Bestandsaudit 20.12.2026, Befund 8: vorher blätterte der Abruf ab since ohne Anker, und rückte die Liste zwischen zwei
@@ -585,17 +618,17 @@ def werk(c, alles, ende=None):
                         kopf = x["sha"]
                         if not seit:
                             c.execute("UPDATE repos SET import_kopf = ? WHERE repo = ?", (kopf, fn))
-                    # Die Seite zählt jeden Eintrag, auch einen übersprungenen Commit (Befund 4): sonst verrutschte die Seitenzählung.
+                    # Die Seite zählt jeden Eintrag, auch einen übersprungenen Commit (Befund 4): sonst verrutschte die Seitenzählung. Ein Commit
+                    # ohne gültiges Autordatum steht in der Lücke des Repos und hält den Import nie fest (NB3); mit gültigem Datum schliesst er sie.
                     auf_seite += 1
                     if zeile:
                         puffer.append(zeile)
+                        luecke.discard(x["sha"])
                     else:
-                        luecke += 1
+                        luecke.add(x["sha"])
                     if auf_seite == PRO_SEITE:
-                        n, abgerufen, puffer, seite, auf_seite = n + festschreiben(puffer), abgerufen + len(puffer), [], seite + 1, 0
-                        if seit is None:
-                            c.execute("UPDATE repos SET import_seite = ? WHERE repo = ?", (seite, fn))
-                            c.commit()
+                        n_ = seite_schreiben(fn, puffer, luecke, seite + 1 if seit is None else None)
+                        n, abgerufen, puffer, seite, auf_seite = n + n_, abgerufen + len(puffer), [], seite + 1, 0
                         frist(f"vor der nächsten Seite der Commits von {fn}")
                         if seit is None and time.monotonic() >= import_bis:
                             fertig = False
@@ -610,17 +643,8 @@ def werk(c, alles, ende=None):
             repo_fehler(c, fn, e, start)
             neu += n
             continue
-        n, abgerufen = n + festschreiben(puffer), abgerufen + len(puffer)
+        n, abgerufen = n + seite_schreiben(fn, puffer, luecke), abgerufen + len(puffer)
         neu += n
-        if luecke:
-            # Befund 4: Commits ohne gültiges Autordatum sind übersprungen; das Repo ist teilweise gelesen, sein Abrufstand rückt nicht vor, und
-            # ein Erstimport beginnt im nächsten Lauf von vorn, damit die übersprungenen Seiten wieder dran sind.
-            behalten.add(fn)
-            repo_fehler(c, fn, github.nicht_gemessen(f"repos/{fn}/commits", f"{luecke} Commit(s) ohne gültiges Autordatum übersprungen"), start)
-            if seit is None:
-                c.execute("UPDATE repos SET import_seite = NULL, import_start = NULL, import_kopf = NULL, import_id = NULL WHERE repo = ?", (fn,))
-            c.commit()
-            continue
         if not fertig:
             # Befund 9: ein offener Erstimport ist ein Teilerfolg des Laufs, das Repo steht mit dem offenen Import im Handlungsbedarf.
             behalten.add(fn)
@@ -628,8 +652,9 @@ def werk(c, alles, ende=None):
             c.commit()
             print(f"{fn}: {abgerufen} abgerufen, {n} neu, Erstimport bis Seite {seite - 1}, der nächste Lauf setzt bei Seite {seite} fort")
             continue
-        c.execute("UPDATE repos SET abgerufen_utc = ?, abruf_branch = ?, import_seite = NULL, import_start = NULL, import_kopf = NULL, import_id = NULL WHERE repo = ?",
-                  (istart if seit is None else start, r["default_branch"], fn))
+        # Der Abrufstand läuft nie rückwärts (BL8); die Lücke bleibt in luecke stehen, das Repo zählt als teilweise gelesen (gesperrte_zahl).
+        c.execute("UPDATE repos SET abgerufen_utc = CASE WHEN abgerufen_utc > ?1 THEN abgerufen_utc ELSE ?1 END, abruf_branch = ?, import_seite = NULL, "
+                  "import_start = NULL, import_kopf = NULL, import_id = NULL WHERE repo = ?", (istart if seit is None else start, r["default_branch"], fn))
         c.commit()
         print(f"{fn}: {abgerufen} abgerufen, {n} neu" + ("" if seit else ", ganz geholt"))
     # Repo-Metadaten und Zweige, für alle nicht archivierten Repos (auch ohne Push im Fenster).
@@ -649,7 +674,7 @@ def werk(c, alles, ende=None):
         frist(f"beim Holen der Zweige von {r['full_name']}")
         try:
             zweige = []
-            for z in entdoppeln(list(github.alle_seiten(f"repos/{r['full_name']}/branches", {"per_page": 100})), "name"):   # Befund 7
+            for z in entdoppeln(list(github.alle_seiten(f"repos/{r['full_name']}/branches", {"per_page": 100})), "name", f"repos/{r['full_name']}/branches"):
                 sha = (z.get("commit") or {}).get("sha") if isinstance(z.get("commit"), dict) else None
                 if not isinstance(z.get("name"), str) or not isinstance(sha, str):
                     raise github.ungueltig(f"repos/{r['full_name']}/branches", "eine Liste von Zweigen mit name und commit.sha", z)
@@ -661,8 +686,7 @@ def werk(c, alles, ende=None):
                 alt_sha, letzter = koepfe.get((r["full_name"], z["name"]), (None, None))
                 if sha != alt_sha or not letzter:
                     kopf, _ = github.objekt(f"repos/{r['full_name']}/commits/{sha}", commit=dict)
-                    autor = kopf["commit"].get("author")   # Befund 3: author in anderer Form trifft nur dieses Repo
-                    datum_ = utc_zeit(autor.get("date")) if isinstance(autor, dict) else None
+                    datum_ = utc_zeit(person(kopf["commit"], "author").get("date"))   # Befund 3, NB2
                     if not datum_:
                         raise github.ungueltig(f"repos/{r['full_name']}/commits/{sha}", "ein Commit mit commit.author.date", kopf["commit"])
                     letzter = min(datum_, jetzt())
@@ -706,13 +730,12 @@ def werk(c, alles, ende=None):
 
 
 if __name__ == "__main__":
-    beginn = os.environ.get("GITPULS_LAUF_START") or jetzt()
     try:
         main(alles="--alles" in sys.argv)
     except db.FristAbgelaufen as e:   # Warten oder Werk über der Frist: lesbar enden, Exit 1, ohne Traceback
-        abschliessen(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e))
+        abschliessen(phase=None, fertig=jetzt(), exit=1, fehler=str(e))
         print(f"gitpuls: {e}", flush=True)
         sys.exit(1)
     except BaseException as e:   # GitHubFehler ist SystemExit; auch ein Abbruch hinterlässt Ende und Exit
-        abschliessen(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e) or type(e).__name__)
+        abschliessen(phase=None, fertig=jetzt(), exit=1, fehler=str(e) or type(e).__name__)
         raise

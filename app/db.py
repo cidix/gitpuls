@@ -37,8 +37,10 @@ NACHTRAEGE = {
     # import_seite und import_start (11.10.2026, Codex-Audit Befund 3): ein Erstimport über mehrere Läufe, die nächste Seite der Commitliste und
     # der Beginn des ersten Teils; NULL, sobald das Repo ganz gelesen ist. Ein Abrufzustand wie abgerufen_utc. import_kopf und import_id: der beim
     # Start festgehaltene Kopf, gegen den der Import blättert, und die GitHub-ID, für die er gilt (Bestätigungslauf 11.10.2026).
+    # luecke (BL9, NB3): die Commits ohne gültiges Autordatum als JSON-Liste ihrer sha, geschrieben im selben Schritt wie import_seite; NULL ohne
+    # Lücke. Das Repo bleibt teilweise gelesen, bis ein späterer Abruf jeden dieser Commits mit gültigem Datum liest.
     "repos": [("id", "INTEGER"), ("fehler", "TEXT"), ("fehler_utc", "TEXT"), ("html_url", "TEXT"), ("abgerufen_utc", "TEXT"), ("abruf_branch", "TEXT"),
-              ("import_seite", "INTEGER"), ("import_start", "TEXT"), ("import_kopf", "TEXT"), ("import_id", "INTEGER")],
+              ("import_seite", "INTEGER"), ("import_start", "TEXT"), ("import_kopf", "TEXT"), ("import_id", "INTEGER"), ("luecke", "TEXT")],
     # kopf_sha (03.10.2026): der Kopf-Commit, für den letzter_utc gilt. letzter_utc wird beim ersten Sehen eines Kopfs als
     # min(Autordatum, jetzt) gesetzt und bleibt, solange der Kopf derselbe ist: ein Zukunftsdatum hält die Zweigfrist nicht auf.
     "zweige": [("kopf_sha", "TEXT")],
@@ -195,23 +197,47 @@ def spanne_s(von, bis):
     return s if math.isfinite(s) and s >= 0 else None
 
 
-def marke_abschliessen(ziel, start, daten):
-    """Den Abschluss eines Laufs in die Laufmarke lauf.json schreiben, nur solange sie diesem Lauf gehört (Bestandsaudit 20.12.2026, Befund 28):
-    sie trägt seinen Start, oder der Lauf, den sie trägt, ist abgeschlossen, länger als LAUFFRIST_S her oder unlesbar. Ein anderer Lauf, der
-    inzwischen begann (Timer neben dem Knopf, ein Lauf, der an der Sperre auf ihn wartete), behält seine Marke. Liefert, ob geschrieben wurde."""
+def utc_zeit(text):
+    """Ein Zeitstempel aus Daten als UTC mit Z (Bestandsaudit 20.12.2026, Befund 4), None für leer, ungültig oder ohne Zone. Eine Stelle für
+    Sammler, Migration und Laufmarke: die Datenbank vergleicht Zeitstempel als Text, «+02:00» stünde falsch."""
     try:
-        marke = json.loads(ziel.read_text())
-    except (OSError, ValueError):
-        marke = None
-    if isinstance(marke, dict) and marke.get("start") not in (None, start) and not marke.get("fertig"):
+        d = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if d.tzinfo else None
+
+
+@contextmanager
+def marke_sperre(ziel):
+    """Eine Dateisperre neben der Laufmarke (BL1): jedes Schreiben der Marke und jedes Prüfen vor dem Schreiben geschieht unter ihr. Ohne sie
+    begann ein Timer zwischen dem Prüfen eines Abschlusses und seinem Schreiben, und der Abschluss überschrieb die frische Marke des Timers."""
+    with open(ziel.with_name(f".{ziel.name}.sperre"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def marke_abschliessen(ziel, beginn, daten):
+    """Den Abschluss eines Laufs in die Laufmarke lauf.json schreiben (Befund 28, BL1, BL2). Beginn eines Laufs ist der Zeitpunkt nach dem Erwerb
+    der Schreibsperre, nie der Klick. Der Abschluss ersetzt die Marke nur, wenn sein Beginn nicht älter ist als der ihre oder sie unlesbar ist:
+    der Fehler eines Laufs von 11:59:40 überschreibt nie den Erfolg eines Laufs von 11:59:56. Ein Lauf ohne Beginn (er bekam die Sperre nie)
+    schreibt nur über eine Marke, deren Lauf abgeschlossen oder älter als LAUFFRIST_S ist. Geprüft und geschrieben in einem Schritt unter
+    marke_sperre. Liefert, ob geschrieben wurde."""
+    zeit = lambda s: datetime.fromisoformat(u.replace("Z", "+00:00")) if (u := utc_zeit(s)) else None
+    with marke_sperre(ziel):
         try:
-            seit = spanne_s(datetime.fromisoformat(marke["start"].replace("Z", "+00:00")), jetzt(timezone.utc))
-        except (AttributeError, TypeError, ValueError):
-            seit = None
-        if seit is not None and seit < LAUFFRIST_S:
-            return False
-    schreiben(ziel, json.dumps(daten))
-    return True
+            marke = json.loads(ziel.read_text())
+        except (OSError, ValueError):
+            marke = None
+        alt = zeit(marke.get("start")) if isinstance(marke, dict) else None
+        if alt is not None:
+            if beginn is None:
+                seit = spanne_s(alt, jetzt(timezone.utc))
+                if not marke.get("fertig") and seit is not None and seit < LAUFFRIST_S:
+                    return False
+            elif zeit(beginn) is None or zeit(beginn) < alt:
+                return False
+        schreiben(ziel, json.dumps(daten))
+        return True
 
 
 def betreff(nachricht):
@@ -262,12 +288,7 @@ def _nachtragen(c):
                     if "duplicate column" not in str(e):
                         raise
                     continue
-                if name == "dateien_versuche":
-                    # Einmal, mit der Spalte: bis zum Audit vom 25.09.2026 speicherte ein 404 oder 422 eine leere Dateiliste als
-                    # geladen. Commits ohne jede Dateizeile werden neu geprüft und dabei in «geladen, leer» und «nicht verfügbar» getrennt.
-                    c.execute("UPDATE commits SET dateien_geladen = NULL WHERE dateien_geladen = 1 "
-                              "AND NOT EXISTS (SELECT 1 FROM commit_dateien d WHERE d.sha = commits.sha)")
-                elif name in ("ci_fehler", "sicher_fehler"):
+                if name in ("ci_fehler", "sicher_fehler"):
                     # Einmal, mit der Spalte (03.10.2026): bis dahin stand ein Fehler als Zustand in ci oder sicherheit. Er wird
                     # zum Fehler, der Wert zu «unbekannt»; ein gemessener Zustand bekommt seinen Messzeitpunkt aus gesehen.
                     wert, fehler_, gemessen = ("ci", "ci_fehler", "ci_gemessen") if name == "ci_fehler" else ("sicherheit", "sicher_fehler", "sicher_gemessen")
@@ -285,3 +306,19 @@ def _nachtragen(c):
         c.execute("UPDATE commits SET betreff = substr(betreff, 1, ?) || '…' WHERE length(betreff) = ? AND betreff NOT LIKE '%…'",
                   (BETREFF_MAX - 1, BETREFF_MAX))
         c.execute("PRAGMA user_version = 1")
+    # Eigene Marker statt der neu angelegten Spalte (BL11): unter der alten Fassung war ALTER TABLE sofort festgeschrieben, ein Abbruch vor der
+    # Korrektur liess sie für immer aus. Stufe 2: bis zum Audit vom 25.09.2026 speicherte ein 404 oder 422 eine leere Dateiliste als geladen;
+    # Commits ohne jede Dateizeile werden neu geprüft und dabei in «geladen, leer» und «nicht verfügbar» getrennt. Auf einer Datenbank, in der
+    # sie schon lief, prüft sie solche Commits einmal mehr.
+    if c.execute("PRAGMA user_version").fetchone()[0] < 2:
+        c.execute("UPDATE commits SET dateien_geladen = NULL WHERE dateien_geladen = 1 "
+                  "AND NOT EXISTS (SELECT 1 FROM commit_dateien d WHERE d.sha = commits.sha)")
+        c.execute("PRAGMA user_version = 2")
+    # Stufe 3 (BL4): bis zum Bestandsaudit 20.12.2026 (Befund 4) stand ein Autordatum mit Offset unverändert in zeitstempel_utc, und jeder
+    # Textvergleich der Fenster lag um den Offset daneben. Einmal nach UTC mit Z umgerechnet; ein ungültiger Wert bleibt, wie er ist.
+    if c.execute("PRAGMA user_version").fetchone()[0] < 3:
+        c.executemany("UPDATE commits SET zeitstempel_utc = ? WHERE sha = ?",
+                      [(u, sha) for sha, z in c.execute("SELECT sha, zeitstempel_utc FROM commits WHERE zeitstempel_utc NOT GLOB "
+                                                        "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'").fetchall()
+                       if (u := utc_zeit(z)) and u != z])
+        c.execute("PRAGMA user_version = 3")
