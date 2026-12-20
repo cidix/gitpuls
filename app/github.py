@@ -81,22 +81,29 @@ def holen(pfad, params=None, leer_bei_409=False):
         # Kodiert (10.10.2026, Audit S5): ein Zweig «release&x=1» als branch ergab vorher zwei Parameter. Pfadteile kodiert der Aufrufer.
         url += "?" + urlencode(params)
     req = urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {_token()}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "gitpuls",
     })
+    # Bestandsaudit 20.12.2026, Befund 33: der Token geht nur an api.github.com; eine Weiterleitung auf einen anderen Host bekommt ihn nicht.
+    req.add_unredirected_header("Authorization", f"Bearer {_token()}")
     while True:
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                return json.load(r), r.headers
+                try:
+                    return json.load(r), r.headers
+                except ValueError as e:   # Befund 34: eine Antwort, die kein JSON ist, trifft nur die Abfrage dieses Repos
+                    fehler = GitHubFehler(f"GitHub-Antwort auf {pfad} ist kein gültiges JSON")
+                    fehler.status, fehler.meldung, fehler.global_ = 200, f"kein gültiges JSON ({e})", False
+                    raise fehler from e
         except urllib.error.HTTPError as e:
-            if e.code == 409 and leer_bei_409:   # leerer Default-Branch, kein Fehler
-                return [], e.headers
             try:
-                meldung = json.loads(e.read().decode() or "{}").get("message", "")
+                meldung = str(json.loads(e.read().decode() or "{}").get("message") or "")
             except (ValueError, AttributeError):
                 meldung = ""
+            # Befund 35: 409 heisst nur dann leeres Repo, wenn GitHub das leere Repo nennt («Git Repository is empty.»), sonst ist es ein Fehler.
+            if e.code == 409 and leer_bei_409 and "empty" in meldung.lower():
+                return [], e.headers
             kopf = e.headers or {}
             limit = e.code in (403, 429) and (kopf.get("X-RateLimit-Remaining") == "0" or kopf.get("Retry-After") or "rate limit" in meldung.lower())
             warten = wartezeit(kopf) if limit else None
@@ -117,6 +124,14 @@ def ungueltig(pfad, was, daten):
     gescheiterte Abfrage des Repos, nie «gemessen leer». Vorher wurde aus `j or []` eine leere Warnungsliste, und bekannte Warnungen fielen weg."""
     fehler = GitHubFehler(f"GitHub-Antwort auf {pfad} ist {was}, nicht {type(daten).__name__}")
     fehler.status, fehler.meldung, fehler.global_ = 200, f"Antwort ist {type(daten).__name__} statt {was}", False
+    return fehler
+
+
+def nicht_gemessen(pfad, grund):
+    """Eine Antwort mit 200, deren Inhalt keine Messung ist (Bestandsaudit 20.12.2026): ein Fehler der Abfrage dieses Repos mit `grund` als Meldung,
+    etwa dem Rohwert eines unbekannten Actions-Ergebnisses."""
+    fehler = GitHubFehler(f"GitHub-Antwort auf {pfad}: {grund}")
+    fehler.status, fehler.meldung, fehler.global_ = 200, grund, False
     return fehler
 
 

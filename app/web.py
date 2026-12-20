@@ -1029,8 +1029,10 @@ def projekte(c, heute, jetzt):
             kurz.append(sprung("renovate", t("kurz.renovate", len(ren_seit))))
         # CI und Sicherheitswarnungen (25.09.2026) als Befund wie die Zweige: kein Rot, der Text in der Befundspalte der Zeile.
         p = pruef.get(r["repo"])
-        ci = {"workflow": p["ci_workflow"] or t("ci.workflow"), "alter": alter_text(p["ci_utc"], (heute - datum(p["ci_utc"])).days, jetzt)} \
-            if p and p["ci"] == "fehlgeschlagen" and p["ci_utc"] else None
+        # Ein fehlgeschlagener Lauf ohne Zeitpunkt bleibt Befund, sein Alter ist unbekannt (Bestandsaudit 20.12.2026, Befund 10).
+        ci = {"workflow": p["ci_workflow"] or t("ci.workflow"),
+              "alter": alter_text(p["ci_utc"], (heute - datum(p["ci_utc"])).days, jetzt) if p["ci_utc"] else t("sv.unbekannt")} \
+            if p and p["ci"] == "fehlgeschlagen" else None
         warn = {"n": p["warnungen"], "stufe": p["warn_stufe"]} if p and p["warnungen"] else None
         # Die Befundspalte trägt fertiges HTML: die Sicherheitswarnungen sind ein Link auf die Dependabot-Liste des Repos (25.09.2026).
         dependabot = (r["html_url"] or f'https://github.com/{r["repo"]}') + "/security/dependabot"
@@ -2087,7 +2089,7 @@ def lage_block(c, heute, jetzt):
     # (projekte(), nach der Karenz), aktiv sind die Karten mit Commits in der Woche wie in der Gruppe «Diese Woche aktiv».
     return (stapel(f'<p class="f">{geschuetzt(satz7)}</p>', f'<p class="f">{geschuetzt(satz)}</p>')
             + f'<div class="nums">{stapel(block("Ring 7 Tage", ring_html, rang7, sum(tage7), repos7, start7, True), block("Wochenring", ring_html, rang, sum(tage_w), repos_w, montag))}'
-            f'{block("Befunde", befunde_html, handlungen, karten, token_warnung(jetzt.astimezone(timezone.utc)))}<div class="npaar">{serie}{block("Repozahl", repos_html, karten)}</div></div>')
+            f'{block("Befunde", befunde_html, handlungen, karten, token_warnung(jetzt.astimezone(timezone.utc)), messluecken(c))}<div class="npaar">{serie}{block("Repozahl", repos_html, karten)}</div></div>')
 
 
 def repos_html(karten):
@@ -2163,8 +2165,16 @@ def handlung_zeichen(wert):
 
 
 def laufzeit(k):
-    """Hat das Repo eine Warnung, die nicht ausdrücklich nur die Entwicklung betrifft? Ohne Geltungsbereich zählt sie als Laufzeit."""
-    return any(w.get("scope") != "development" for w in k.get("warnliste") or ())
+    """Hat das Repo eine Warnung zur Laufzeit? Nur der gemeldete Geltungsbereich runtime zählt; ohne Angabe ist er unbekannt (Bestandsaudit
+    20.12.2026, Befund 63: vorher zählte eine Warnung ohne scope als Laufzeit)."""
+    return any(w.get("scope") == "runtime" for w in k.get("warnliste") or ())
+
+
+def geltung(k):
+    """Der Geltungsbereich der Warnungen eines Repos als Text: Laufzeit, Laufzeit unbekannt (eine Warnung ohne Angabe) oder nur Entwicklung."""
+    if laufzeit(k):
+        return t("hb.laufzeit")
+    return t("hb.laufzeit_unbekannt") if any(w.get("scope") != "development" for w in k.get("warnliste") or ()) else t("hb.nur_entwicklung")
 
 
 def server_staende(k):
@@ -2219,25 +2229,37 @@ def token_lesen():
     a = j["ablauf"]
     if a is None:
         return None, None
-    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (UTC|[+-]\d{4})", a.strip()) if isinstance(a, str) else None
+    ablauf = db.ablauf_lesen(a)   # derselbe Leser wie im Sammler (Befund 36)
+    return (ablauf, None) if ablauf else (None, f"token.json: Ablauf {str(a)[:40]!r} in unbekannter Form")
+
+
+def nicht_neu(c, pfad):
+    """Die Zeit des letzten Laufs, wenn die Messdatei des Sammlers älter ist als er, sonst None (Bestandsaudit 20.12.2026, Befund 36): scheitert
+    das Schreiben von token.json oder fassung.json, bleibt die alte Datei liegen und sähe frisch aus. Ohne Datei, ohne Lauf oder ohne lesbaren
+    Zeitpunkt gibt es keinen Vergleich."""
+    letzter = c.execute("SELECT MAX(gestartet_utc) FROM laeufe").fetchone()[0] if c else None
     try:
-        return datetime.strptime(f"{m[1]} {'+0000' if m[2] == 'UTC' else m[2]}", "%Y-%m-%d %H:%M:%S %z").astimezone(timezone.utc), None
-    except (TypeError, ValueError):
-        return None, f"token.json: Ablauf {str(a)[:40]!r} in unbekannter Form"
+        gemessen = json.loads(pfad.read_text()).get("gemessen")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return letzter if letzter and isinstance(gemessen, str) and gemessen < letzter else None
 
 
 def token_ablauf():
     return token_lesen()[0]
 
 
-def messluecken():
+def messluecken(c=None):
     """Ausgefallene Messungen ohne Repo (11.10.2026, Codex-Audit Befunde 6 und Klasse A): je (Schlüssel, Titel, Grund). Sie stehen als
-    eigene Gruppen im Handlungsbedarf und zählen im Kopf mit, wie der nahe Ablauf des Tokens."""
+    eigene Gruppen im Handlungsbedarf und zählen im Kopf mit, wie der nahe Ablauf des Tokens. Mit der Verbindung `c` auch eine token.json, die
+    der letzte Lauf nicht neu schrieb (Befund 36)."""
     aus = []
     if (f := server_lesen()[1]):
         aus.append(("serverstand", t("bf.luecke_serverstand"), f"server.json: {f}"))
-    if (f := token_lesen()[1]):
-        aus.append(("tokendatei", t("bf.luecke_token"), f))
+    f = token_lesen()[1]
+    alt = None if f else nicht_neu(c, TOKEN)
+    if f or alt:
+        aus.append(("tokendatei", t("bf.luecke_token"), f or t("bf.grund_alt", "token.json", zeitpunkt(alt))))
     return aus
 
 
@@ -2253,7 +2275,7 @@ def token_text(ablauf, jetzt):
     return t("hb.token_ab", tag) if ablauf <= jetzt else t("hb.token_bald", tag, (tag - jetzt.astimezone(TZ).date()).days)
 
 
-def befunde_html(handlungen, karten=(), token=None):
+def befunde_html(handlungen, karten=(), token=None, luecken=None):
     """Die dritte Spalte des Kopfs, «Handlungsbedarf», nur die Zusammenfassung: grosse Zahl, darunter je Art mit Befund
     eine Zeile mit Zahl, jede ein Sprunglink auf ihre Spalte im Block Handlungsbedarf (handlung_block). Keine Repo-Namen, Pakete
     oder Zweige: bei 7 Befunden war die Spalte dreimal so hoch wie Ring und Serie, und der Kopf kippte (vom 02. bis 04.10.2026 stand
@@ -2261,7 +2283,7 @@ def befunde_html(handlungen, karten=(), token=None):
     (Token ohne Leserecht, Dependabot ausgeschaltet), steht das einmal gedämpft am Schluss. `handlungen` bleibt für die Aufrufer."""
     zahlen = befund_zahlen(karten)
     da = [(zahlen[a], a, s_) for a, s_ in BEFUND_ARTEN if zahlen[a]]
-    luecken = messluecken()
+    luecken = messluecken() if luecken is None else luecken
     gesamt = sum(n for n, _, _ in da) + bool(token) + len(luecken)   # `token`: der nahe Ablauf des Tokens (token_warnung), ein Punkt vor allen Arten
     _titelteile.get({})["github"] = gesamt
     # Seit 04.10.2026 wieder wie vor dem 02.10.2026: je Art mit Befund eine Zeile mit Zahl, ein Sprunglink auf ihre Spalte im Block
@@ -2317,7 +2339,7 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         entw = f'<span class="hbentw">{html.escape(t("warn.entwicklung"))}</span>' if w["scope"] == "development" else ""
         felder = [("warn.f_stufe", html.escape(t("stufe", w["stufe"]))), ("warn.f_scope", html.escape(t("warn.scope", w["scope"]))),
                   ("warn.f_oeko", html.escape(w["oekosystem"] or "–")), ("warn.f_manifest", f'<span translate="no">{html.escape(w["manifest"] or "–")}</span>'),
-                  ("warn.f_bereich", html.escape(w["bereich"] or "–")), ("warn.f_behoben", html.escape(w["behoben"] or t("warn.ohne_fix"))),
+                  ("warn.f_bereich", html.escape(w["bereich"] or "–")), ("warn.f_behoben", html.escape(w["behoben"] or (t("warn.ohne_fix") if w["behoben"] == "" else t("sv.unbekannt")))),
                   ("warn.f_geoeffnet", fmt.datum_jahr(datum(w["geoeffnet"])) if w["geoeffnet"] else "–"),
                   ("warn.f_ghsa", html.escape(w["ghsa"] or "–")), ("warn.f_cve", html.escape(w["cve"] or t("warn.keine")))]
         links = gh_link(w["url"], t("warn.link_github")) + (f' · {gh_link(f"https://github.com/advisories/{w["ghsa"]}", t("warn.link_advisory"))}' if w["ghsa"] else "")
@@ -2329,7 +2351,7 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
         """Repo-Zeile, darunter die Pakete und gedämpft Stufe, Zahl und «Laufzeit» oder «nur Entwicklung» (03.10.2026 als Unterzeilen);
         aufklappbar (26.09.2026, zweiter Lauf) mit allen Einzelheiten je Warnung. Standardmässig zu, offen mit «warn:<repo>» in ?handlung=."""
         pakete = ", ".join(dict.fromkeys(w["paket"] for w in k["warnliste"]))   # je Paket einmal, nach Stufe sortiert
-        bereich = t("hb.laufzeit") if laufzeit(k) else t("hb.nur_entwicklung")
+        bereich = geltung(k)
         rest = t("hb.stufe", t("stufe", k["warn"]["stufe"]), k["warn"]["n"]) + (f", {bereich}" if k["warnliste"] else "")
         zeichen = f'warn:{k["repo"]}'
         return (f'<li class="hbauf" id="{hb_id("warn", k["repo"])}"><details class="hbeintrag" data-zeichen="{html.escape(zeichen)}"{" open" if zeichen in offen else ""}>'
@@ -2408,7 +2430,7 @@ def handlung_block(c, heute, jetzt, offen=frozenset()):
     # Ausgefallene Messungen ohne Repo (server.json, token.json) danach, je eine Gruppe mit dem Grund
     arten += "".join(f'<div><p class="hbart" id="handlung-{k}">1 {html.escape(titel)}</p><ul class="hbliste"><li id="hb-{k}">'
                      f'<span class="hbrepo">{html.escape(titel)}</span><span class="hbz" translate="no">{html.escape(grund)}</span></li></ul></div>'
-                     for k, titel, grund in messluecken())
+                     for k, titel, grund in messluecken(c))
     arten += "".join(f'<div><p class="hbart" id="handlung-{a}">{html.escape(art_text(a, s_, len(eintraege[a]), karten))}</p>'
                     f'<ul class="hbliste{" hraster" if len(eintraege[a]) > HB_SPALTE else ""}">{"".join(eintraege[a])}</ul></div>'
                     for a, s_ in BEFUND_ARTEN if eintraege[a])
@@ -2970,6 +2992,8 @@ def fusszeile(c, server, jetzt):
     if VERSION:
         neu = neuere_fassung()
         hinweis = f', <a href="{CHANGELOG_URL}" target="_blank" rel="noopener">{html.escape(t("fuss.verfuegbar", neu))}</a>' if neu else ""
+        if nicht_neu(c, FASSUNG):   # Befund 36: fassung.json stammt aus einem Lauf vor dem letzten
+            hinweis += f", {html.escape(t('fuss.fassung_ungemessen'))}"
         html_ += f"<span>{html.escape(t('fuss.version', VERSION))}{hinweis}</span>"
     if DEMO:
         html_ += f"<span>{html.escape(t('fuss.demo'))}</span>"

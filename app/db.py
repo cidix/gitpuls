@@ -160,6 +160,17 @@ def schreibsperre(ende=None):
         yield
 
 
+def ablauf_lesen(text):
+    """Das Ablaufdatum des Tokens aus dem Kopf github-authentication-token-expiration als UTC-Zeitpunkt, None in jeder anderen Form. GitHub schreibt
+    «2026-12-01 00:00:00 UTC» oder mit Offset «… +0100». Eine Stelle für den Sammler, der nur gültige Daten schreibt, und die Seite, die sie liest
+    (Bestandsaudit 20.12.2026, Befund 36: vorher schrieb ein leerer Kopf "" über ein bekanntes Datum)."""
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (UTC|[+-]\d{4})", text.strip()) if isinstance(text, str) else None
+    try:
+        return datetime.strptime(f"{m[1]} {'+0000' if m[2] == 'UTC' else m[2]}", "%Y-%m-%d %H:%M:%S %z").astimezone(timezone.utc) if m else None
+    except ValueError:
+        return None
+
+
 BETREFF_MAX = 120   # Zeichen des Betreffs in der Datenbank, ein längerer endet mit «…»
 
 

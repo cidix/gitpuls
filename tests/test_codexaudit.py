@@ -650,6 +650,319 @@ def c4():
     assert not (repo / "AUSGEFUEHRT").exists() and not (app / "AUSGEFUEHRT").exists(), ("ein Dateiname wurde als Befehl ausgeführt", r.stdout, r.stderr[-300:])
 
 
+
+# Bestandsaudit 20.12.2026 über d66bcd0: je Befund eine Prüfung «baNN», rot auf d66bcd0, grün nach dem Fix seiner Klasse.
+# Klasse A: Sammler und GitHub-Antworten. Ein Fehler eines Repos oder Commits trifft nur dieses Repo, nie den Lauf.
+
+def ba_welt(welt, liste=None, kopf=None, protokoll=None):
+    """welt_fakes mit Eingriffen: `liste(pfad, eintraege)` ändert die Einträge einer Liste, `kopf(pfad, antwort)` eine Antwort von holen."""
+    protokoll = [] if protokoll is None else protokoll
+    alle, hol = welt_fakes(welt, protokoll)
+    def alle_seiten(pfad, params=None, leer_bei_409=False):
+        aus = list(alle(pfad, params, leer_bei_409))
+        return iter(liste(pfad, aus) if liste else aus)
+    def holen(pfad, params=None, leer_bei_409=False):
+        antwort = hol(pfad, params, leer_bei_409)
+        return kopf(pfad, antwort) if kopf else antwort
+    return alle_seiten, holen
+
+
+def ba_lauf(welt, **eingriffe):
+    """Ein Sammellauf gegen ba_welt; liefert die Ausnahme des Laufs oder None."""
+    from app import github, sammler
+    alt = github.alle_seiten, github.holen
+    github.alle_seiten, github.holen = ba_welt(welt, **eingriffe)
+    try:
+        sammler.main()
+    except BaseException as e:   # noqa: BLE001, GitHubFehler ist SystemExit
+        return e
+    finally:
+        github.alle_seiten, github.holen = alt
+    return None
+
+
+def ba_antwort(body, code=200, kopf=None):
+    """Eine Antwort von urlopen: mit code 200 ein Kontext mit read(), sonst HTTPError."""
+    import io
+    import urllib.error
+    from email.message import Message
+    h = Message()
+    for k, v in (kopf or {}).items():
+        h[k] = v
+    if code != 200:
+        return urllib.error.HTTPError("https://api.github.com/x", code, "Fehler", h, io.BytesIO(body.encode()))
+    class R(io.BytesIO):
+        headers = h
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    return R(body.encode())
+
+
+def ba_urlopen(antwort, gesehen=None):
+    def urlopen(req, timeout=None):
+        if gesehen is not None:
+            gesehen.append(req)
+        if isinstance(antwort, BaseException):
+            raise antwort
+        return antwort
+    return urlopen
+
+
+@pruefung("ba01", "Bestandsaudit 1: fehlt parents, gilt die Elternzahl als unbekannt, die gespeicherte bleibt")
+def ba01():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("m1", iso(jetzt - timedelta(days=2))), ("n1", iso(jetzt - timedelta(days=1)))]}}
+    ohne_parents = lambda pfad, aus: [{k: v for k, v in x.items() if k != "parents"} for x in aus] if pfad.endswith("/commits") else aus
+    with db.verbinden(schreibend=True) as c:
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, eltern) VALUES ('m1', 'o/a', ?, 'dev@example.org', 2)", (iso(jetzt - timedelta(days=2)),))
+    assert ba_lauf(welt, liste=ohne_parents) is None
+    with db.verbinden() as c:
+        eltern = dict(c.execute("SELECT sha, eltern FROM commits"))
+    assert eltern == {"m1": 2, "n1": 1}, ("die gespeicherte bleibt, die unbekannte kommt aus dem Commit-Detail", eltern)
+
+
+@pruefung("ba02", "Bestandsaudit 2: ein Repo ohne pushed_at und language beendet den Lauf nicht, die übrigen Repos laden weiter")
+def ba02():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))]},
+            "o/b": {"id": 2, "branch": "main", "commits": [("b1", iso(jetzt - timedelta(days=1)))]}}
+    ohne = lambda pfad, aus: [{k: v for k, v in r.items() if not (r["full_name"] == "o/a" and k in ("pushed_at", "language"))} for r in aus] if pfad == "user/repos" else aus
+    e = ba_lauf(welt, liste=ohne)
+    assert e is None, repr(e)
+    with db.verbinden() as c:
+        assert {r[0] for r in c.execute("SELECT sha FROM commits")} == {"a1", "b1"}
+        assert c.execute("SELECT COUNT(*) FROM laeufe").fetchone()[0] == 1
+
+
+@pruefung("ba03", "Bestandsaudit 3: ein Zweigkopf mit author in falscher Form trifft nur sein Repo als Teilerfolg, der Lauf geht weiter")
+def ba03():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))], "zweige": ["wip"]},
+            "o/b": {"id": 2, "branch": "main", "commits": [("b1", iso(jetzt - timedelta(days=1)))], "zweige": ["neu"]}}
+    def kaputt(pfad, antwort):
+        if pfad == "repos/o/a/commits/ka":
+            return {"sha": "ka", "commit": {"author": "kaputt"}}, {}
+        return antwort
+    koepfe = lambda pfad, aus: [{**z, "commit": {"sha": "k" + pfad.split("/")[2]}} for z in aus] if pfad.endswith("/branches") else aus
+    e = ba_lauf(welt, kopf=kaputt, liste=koepfe)
+    assert e is None, repr(e)
+    with db.verbinden() as c:
+        fehler = dict(c.execute("SELECT repo, fehler FROM repos"))
+        zweige = [r[0] for r in c.execute("SELECT repo FROM zweige")]
+        teil = c.execute("SELECT teilweise FROM laeufe").fetchone()[0]
+    assert fehler["o/a"] and not fehler["o/b"] and zweige == ["o/b"] and teil == 1, (fehler, zweige, teil)
+
+
+@pruefung("ba34", "Bestandsaudit 34: ungültiges JSON in einer Antwort ist ein Fehler des Repos, nie ein Abbruch des Laufs")
+def ba34():
+    umgebung(GITHUB_TOKEN="t-erfunden")
+    from app import github
+    import urllib.request
+    alt = urllib.request.urlopen
+    urllib.request.urlopen = ba_urlopen(ba_antwort("{kaputt"))
+    try:
+        github.holen("repos/o/a/commits")
+        raise AssertionError("ungültiges JSON ging durch")
+    except github.GitHubFehler as e:
+        assert e.global_ is False and e.status == 200, (e, e.global_, e.status)
+    finally:
+        urllib.request.urlopen = alt
+
+
+@pruefung("ba04", "Bestandsaudit 4: Zeitstempel nach UTC mit Z; leer oder ungültig heisst Commit übersprungen, Repo teilweise, Abrufstand bleibt")
+def ba04():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    t = (jetzt - timedelta(days=1)).replace(microsecond=0)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", t.astimezone(timezone(timedelta(hours=2))).isoformat()), ("a2", "")]},
+            "o/b": {"id": 2, "branch": "main", "commits": [("b1", iso(t))]}}
+    assert ba_lauf(welt) is None
+    with db.verbinden() as c:
+        zeit = dict(c.execute("SELECT sha, zeitstempel_utc FROM commits"))
+        stand = {r[0]: r[1:] for r in c.execute("SELECT repo, abgerufen_utc, fehler FROM repos")}
+    assert zeit == {"a1": iso(t), "b1": iso(t)}, zeit
+    assert stand["o/a"][0] is None and stand["o/a"][1] and stand["o/b"][0] and not stand["o/b"][1], stand
+
+
+@pruefung("ba05", "Bestandsaudit 5: Actions-Ergebnis ausdrücklich zugeordnet, alles andere und eine leere Liste bei total_count über 0 nicht gemessen")
+def ba05():
+    db, _ = umgebung()
+    from app import sammler
+    jetzt = datetime.now(timezone.utc)
+    welt = {n: {"id": i, "branch": "main", "commits": [(n[-1] + "1", iso(jetzt - timedelta(days=1)))]} for i, n in enumerate(("o/a", "o/b", "o/c", "o/d"), 1)}
+    antworten = {"o/a": {"total_count": 1, "workflow_runs": [{"name": "CI", "conclusion": "cancelled", "updated_at": iso(jetzt)}]},
+                 "o/b": {"total_count": 1, "workflow_runs": [{"name": "CI", "conclusion": "neutral", "updated_at": iso(jetzt)}]},
+                 "o/c": {"total_count": 4, "workflow_runs": []},
+                 "o/d": {"total_count": 1, "workflow_runs": [{"name": "CI", "conclusion": "startup_failure", "updated_at": iso(jetzt)}]}}
+    lauf = lambda pfad, a: (antworten["/".join(pfad.split("/")[1:3])], {}) if "/actions/" in pfad else a
+    assert ba_lauf(welt, kopf=lauf) is None
+    with db.verbinden() as c:
+        p = {r[0]: r[1:] for r in c.execute("SELECT repo, ci, ci_fehler FROM pruefungen")}
+    assert p["o/a"][0] == "unbekannt" and "cancelled" in p["o/a"][1], p
+    assert p["o/b"] == ("ok", None) and p["o/d"] == ("fehlgeschlagen", None), p
+    assert p["o/c"][0] == "unbekannt" and "4" in p["o/c"][1], p
+
+
+@pruefung("ba10", "Bestandsaudit 10: ein fehlgeschlagener Lauf ohne updated_at bleibt Befund")
+def ba10():
+    db, web = umgebung()
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("INSERT INTO pruefungen (repo, ci, ci_workflow, ci_utc, sicherheit, gesehen) VALUES ('o/a', 'fehlgeschlagen', 'CI', NULL, 'ok', ?)", (iso(datetime.now(timezone.utc)),))
+    with db.verbinden() as c:
+        k = web.projekte(c, datetime.now(web.TZ).date(), datetime.now(web.TZ))[0]
+    assert k["ci"] and k["ci"]["workflow"] == "CI", k["ci"]
+
+
+@pruefung("ba06", "Bestandsaudit 6: Summe und Messzeit der Warnungen nur mit vollständigen Details, sonst alter Stand und wahrer Fehlertext")
+def ba06():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": 1, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))]}}
+    gut = {"number": 1, "security_advisory": {"severity": "low", "summary": "s"}, "dependency": {"package": {"name": "p", "ecosystem": "npm"}, "scope": "runtime"}}
+    warnungen = [[gut]]
+    lauf = lambda pfad, a: (warnungen[0], {}) if "/dependabot/" in pfad else a
+    assert ba_lauf(welt, kopf=lauf) is None
+    with db.verbinden() as c:
+        vorher = c.execute("SELECT warnungen, sicher_gemessen FROM pruefungen").fetchone()[:]
+    warnungen[0] = [gut, {"number": 2, "security_advisory": {"severity": "high"}, "dependency": "kaputt"}]
+    from app import sammler
+    sammler.jetzt = lambda: "2099-01-01T00:00:00Z"   # ein zweiter Lauf mit anderem Stempel
+    assert ba_lauf(welt, kopf=lauf) is None
+    with db.verbinden() as c:
+        nachher = c.execute("SELECT warnungen, sicher_gemessen, sicher_fehler FROM pruefungen").fetchone()[:]
+        n = c.execute("SELECT COUNT(*) FROM warnungen").fetchone()[0]
+    assert nachher[:2] == vorher and n == 1 and nachher[2] and "AttributeError" in nachher[2], (vorher, nachher, n)
+
+
+@pruefung("ba63", "Bestandsaudit 63: Warnung ohne scope und ohne Fix-Angabe zeigt Laufzeit unbekannt und kein «noch ohne Fix»")
+def ba63():
+    db, web = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, warnungen, warn_stufe, gesehen) VALUES ('o/a', 'keine', 'ok', 1, 'high', ?)", (iso(jetzt),))
+        c.execute("INSERT INTO warnungen (repo, nummer, paket, stufe, behoben, url, scope) VALUES ('o/a', 1, 'paket-x', 'high', NULL, 'https://github.com/o/a/security/dependabot/1', NULL)")
+    h = web.seite(handlung=frozenset({"warn:o/a"}))
+    teil = h[h.index('id="handlung"'):]
+    assert "Laufzeit unbekannt" in teil and "noch ohne Fix" not in h and "zur Laufzeit" not in h, teil[:1500]
+
+
+@pruefung("ba35", "Bestandsaudit 35: 409 ist nur leeres Repo, wenn die Antwort das leere Repo nennt")
+def ba35():
+    umgebung(GITHUB_TOKEN="t-erfunden")
+    from app import github
+    import urllib.request
+    alt = urllib.request.urlopen
+    try:
+        urllib.request.urlopen = ba_urlopen(ba_antwort('{"message": "Git Repository is empty."}', 409))
+        assert github.holen("repos/o/a/commits", leer_bei_409=True)[0] == []
+        urllib.request.urlopen = ba_urlopen(ba_antwort('{"message": "Conflict"}', 409))
+        try:
+            github.holen("repos/o/a/commits", leer_bei_409=True)
+            raise AssertionError("409 ohne leeres Repo galt als leer")
+        except github.GitHubFehler as e:
+            assert e.status == 409 and not e.global_, e
+    finally:
+        urllib.request.urlopen = alt
+
+
+@pruefung("ba36", "Bestandsaudit 36: ein leerer oder ungültiger Ablaufkopf ersetzt kein bekanntes Datum; eine nicht neu geschriebene token.json oder fassung.json heisst nicht gemessen")
+def ba36():
+    db, _ = umgebung(GITPULS_VERSION="2.10.0")
+    from app import github, sammler, web
+    sammler.TOKEN.write_text(json.dumps({"ablauf": "2027-10-12 22:00:00 UTC", "gemessen": "2026-12-01T00:00:00Z"}))
+    alt = github.holen
+    for wert in ("", "kaputt"):
+        github.holen = lambda pfad, params=None, leer_bei_409=False: ({"resources": {}}, {"github-authentication-token-expiration": wert})
+        try:
+            sammler.token_messen()
+        finally:
+            github.holen = alt
+        assert json.loads(sammler.TOKEN.read_text())["ablauf"] == "2027-10-12 22:00:00 UTC", (wert, sammler.TOKEN.read_text())
+    # die Dateien stammen aus einem Lauf vor dem letzten: dieser Lauf schrieb sie nicht
+    sammler.FASSUNG.write_text(json.dumps({"neueste": "2.10.0", "gemessen": "2026-12-01T00:00:00Z"}))
+    with db.verbinden(schreibend=True) as c:
+        c.execute("INSERT INTO laeufe (gestartet_utc, beendet_utc, neu, teilweise) VALUES ('2026-12-19T10:00:00Z', '2026-12-19T10:01:00Z', 0, 0)")
+    h = web.seite()
+    assert "Ablauf des Tokens nicht lesbar" in h and "token.json" in h[h.index('id="handlung"'):], h[h.index('id="handlung"'):][:800]
+    fuss = h[h.index('class="fusszeile"'):]
+    assert "neueste Fassung nicht gemessen" in fuss, fuss
+
+
+@pruefung("ba57", "Bestandsaudit 57: das Nachladen zählt geladen, nicht verfügbar und offen getrennt")
+def ba57():
+    db, _ = umgebung()
+    from app import github, sammler
+    jetzt = datetime.now(timezone.utc)
+    with db.verbinden(schreibend=True) as c:
+        for sha in ("g1", "n1"):
+            c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse) VALUES (?, 'o/a', ?, 'dev@example.org')", (sha, iso(jetzt - timedelta(days=1))))
+    def holen(pfad, params=None, leer_bei_409=False):
+        if pfad.endswith("/n1"):
+            raise nicht_da(pfad)
+        return {"files": [{"filename": "a.py", "additions": 1, "deletions": 0}], "parents": [{}]}, {}
+    alt, github.holen = github.holen, holen
+    try:
+        with db.verbinden(schreibend=True) as c:
+            r = sammler.zeilen_nachladen(c, jetzt_=jetzt)
+    finally:
+        github.holen = alt
+    assert r[:3] == (1, 1, 0), r
+
+
+@pruefung("ba61", "Bestandsaudit 61: negative Zeilenzahl oder leerer Pfad heisst Detail nicht verfügbar")
+def ba61():
+    db, _ = umgebung()
+    from app import github, sammler
+    jetzt = datetime.now(timezone.utc)
+    with db.verbinden(schreibend=True) as c:
+        for sha in ("m1", "p1"):
+            c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse) VALUES (?, 'o/a', ?, 'dev@example.org')", (sha, iso(jetzt - timedelta(days=1))))
+    dateien = {"m1": [{"filename": "a.py", "additions": -5, "deletions": 0}], "p1": [{"filename": "", "additions": 3, "deletions": 0}]}
+    alt, github.holen = github.holen, lambda pfad, params=None, leer_bei_409=False: ({"files": dateien[pfad.rsplit("/", 1)[1]], "parents": [{}]}, {})
+    try:
+        with db.verbinden(schreibend=True) as c:
+            sammler.zeilen_nachladen(c, jetzt_=jetzt)
+    finally:
+        github.holen = alt
+    with db.verbinden() as c:
+        z = dict(c.execute("SELECT sha, dateien_geladen FROM commits"))
+        n = c.execute("SELECT COUNT(*) FROM commit_dateien").fetchone()[0]
+        fehler = c.execute("SELECT COUNT(*) FROM repos WHERE fehler IS NOT NULL").fetchone()[0]
+    assert z == {"m1": 0, "p1": 0} and n == 0 and fehler == 0, (z, n, fehler)
+
+
+@pruefung("ba75", "Bestandsaudit 75: ein Wahrheitswert ist keine Repo-ID")
+def ba75():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    welt = {"o/a": {"id": True, "branch": "main", "commits": [("a1", iso(jetzt - timedelta(days=1)))]}}
+    from app import github
+    e = ba_lauf(welt)
+    assert isinstance(e, github.GitHubFehler), repr(e)
+    with db.verbinden() as c:
+        assert c.execute("SELECT COUNT(*) FROM repos").fetchone()[0] == 0
+
+
+@pruefung("ba33", "Bestandsaudit 33: Authorization geht nie an einen anderen Host weiter (add_unredirected_header)")
+def ba33():
+    umgebung(GITHUB_TOKEN="t-erfunden")
+    from app import github
+    import urllib.request
+    alt, gesehen = urllib.request.urlopen, []
+    urllib.request.urlopen = ba_urlopen(ba_antwort("[]"), gesehen)
+    try:
+        github.holen("repos/o/a/commits")
+    finally:
+        urllib.request.urlopen = alt
+    req = gesehen[0]
+    assert "Authorization" in req.unredirected_hdrs and "Authorization" not in req.headers, (req.headers, req.unredirected_hdrs)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         PRUEFUNGEN[sys.argv[1]][1]()

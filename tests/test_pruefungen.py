@@ -91,12 +91,16 @@ def lauf(alles=True, frist=None):
     github.alle_seiten, github.holen, sammler.jetzt = alle_seiten, holen, lambda: iso(ju)
     if frist is not None:
         sammler.ZEILEN_FRIST_S = frist
+    # Die Uhr des ganzen Laufs steht auf ju, auch für das 90-Tage-Fenster der Codezeilen (db.jetzt); vorher hielt nur sammler.jetzt sie fest,
+    # und ab dem 20.12.2026 fielen a0 und a1 aus dem Fenster.
+    os.environ["GITPULS_JETZT"] = ju.isoformat()
     try:
         sammler.main(alles=alles)
         return True
     except SystemExit:
         return False
     finally:
+        os.environ.pop("GITPULS_JETZT", None)
         github.alle_seiten, github.holen, sammler.jetzt, sammler.ZEILEN_FRIST_S = alt
 
 
@@ -349,7 +353,8 @@ WELT["fernwerk-studio/a"]["details"]["alt40"] = fehler(502, "Bad Gateway")
 github.holen = holen
 try:
     c = db.verbinden(schreibend=True)
-    n, rest, _ = sammler.zeilen_nachladen(c, jetzt_=ju)
+    n, ohne, rest, _ = sammler.zeilen_nachladen(c, jetzt_=ju)
+    n += ohne   # bearbeitet, wie vor Befund 57
     c.close()
 finally:
     github.holen = alt_h
@@ -370,14 +375,15 @@ WELT["fernwerk-studio/a"]["details"]["alt40"] = [datei("x.py", 1, 1)]
 github.holen = holen_mit_schreiber
 try:
     c = db.verbinden(schreibend=True)
-    n_s, rest_s, _ = sammler.zeilen_nachladen(c, jetzt_=ju)
+    n_s, ohne_s, rest_s, _ = sammler.zeilen_nachladen(c, jetzt_=ju)
+    n_s += ohne_s
     c.close()
 finally:
     github.holen = alt_h
 assert (n_s, rest_s) == (5, 0) and len(fremd) == 5, ("fünf Commits geholt, der zweite Schreiber kam jedes Mal durch", n_s, rest_s, fremd)
 # Zeitbudget: mit Frist 0 lädt ein Lauf nichts und scheitert nicht.
 c = db.verbinden(schreibend=True)
-assert sammler.zeilen_nachladen(c, frist_s=-1, jetzt_=ju) == (0, 0, None)
+assert sammler.zeilen_nachladen(c, frist_s=-1, jetzt_=ju) == (0, 0, 0, None)
 c.close()
 
 # Handlungsbedarf, Randfälle direkt über befunde_html: 0, nur Zweige, nur roter Actions-Lauf; jeweils ohne Blockfehler im Seitenkopf.
@@ -402,7 +408,7 @@ try:
 finally:
     web.projekte = echt_pj
 assert hbx.index('>z9</span>') < hbx.index('>a1</span>') and '<span class="hbz hbrest">kritisch, 1 Warnung</span>' in hbx, hbx
-# Geltungsbereich je Repo: nur Entwicklung gedämpft ohne Zusatz im Kopf; ein fehlender Geltungsbereich zählt als Laufzeit.
+# Geltungsbereich je Repo: nur Entwicklung gedämpft ohne Zusatz im Kopf; ein fehlender Geltungsbereich ist unbekannt, nie Laufzeit (Bestandsaudit 20.12.2026, Befund 63).
 w_ = lambda scope: {"paket": "p", "stufe": "high", "behoben": "1", "url": "https://github.com/fernwerk-studio/x/security/dependabot/1", "nummer": 1, "summary": "s", "scope": scope,
                     "oekosystem": "npm", "manifest": "m", "geoeffnet": "2026-09-25T02:06:15Z", "bereich": "< 1", "ghsa": "GHSA-x", "cve": None}
 karte_ = lambda n, scopes: dict(k_ok, repo=f"fernwerk-studio/{n}", name=n, url=f"https://github.com/fernwerk-studio/{n}", dependabot=f"https://github.com/fernwerk-studio/{n}/security/dependabot",
@@ -412,7 +418,7 @@ try:
     hby = web.handlung_block(None, None, datetime.now(timezone.utc))
 finally:
     web.projekte = echt_pj
-assert '<span class="hbz hbrest">hoch, 2 Warnungen, nur Entwicklung</span>' in hby and '<span class="hbz hbrest">hoch, 1 Warnung, Laufzeit</span>' in hby, hby
+assert '<span class="hbz hbrest">hoch, 2 Warnungen, nur Entwicklung</span>' in hby and '<span class="hbz hbrest">hoch, 1 Warnung, Laufzeit unbekannt</span>' in hby, hby
 # Sortierung (25.09.2026): Laufzeit vor Entwicklung, dann Stufe; ein Laufzeit-Repo mit niedriger Stufe steht vor einem kritischen,
 # das nur die Entwicklung betrifft.
 lauf_niedrig = dict(karte_("lauf", ["runtime"]), warn={"n": 1, "stufe": "low"})
@@ -423,7 +429,7 @@ try:
 finally:
     web.projekte = echt_pj
 assert hbz.index('>lauf</span>') < hbz.index('>krit</span>'), "Laufzeit vor Entwicklung"
-assert "zur Laufzeit" not in web.befunde_html([], [karte_("entw", ["development"])]) and ", 1 zur Laufzeit</a>" in web.befunde_html([], [karte_("ohne", [None])])
+assert "zur Laufzeit" not in web.befunde_html([], [karte_("entw", ["development"])]) and "zur Laufzeit" not in web.befunde_html([], [karte_("ohne", [None])])
 # Seit 04.10.2026 eine Kopfzeile je Art: «2 Repos mit Sicherheitswarnungen, 1 zur Laufzeit», N zählt die Repos mit einer Warnung
 # ausserhalb der Entwicklung, nur bei N > 0 (art_text, dieselbe Angabe wie der Spaltentitel im Block).
 kz = web.befunde_html([], [karte_("ohne", [None, "runtime", "development"]), karte_("entw", ["development"])])

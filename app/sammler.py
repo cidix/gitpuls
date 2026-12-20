@@ -78,6 +78,9 @@ def umziehen(c, paare):
     c.commit()
 
 
+# Actions-Ergebnisse ausdrücklich zugeordnet (Bestandsaudit 20.12.2026, Befund 5): jedes andere Ergebnis (cancelled, action_required, stale, leer …)
+# ist keine Aussage über den Zustand und heisst nicht gemessen, mit dem Rohwert als Grund. Vorher galt jedes Nicht-Fehlschlagen als ok.
+OK = {"success", "neutral", "skipped"}
 FEHLGESCHLAGEN = {"failure", "timed_out", "startup_failure"}
 STUFEN = ("low", "medium", "high", "critical")
 # Codezeilen für den Altbestand der letzten 90 Tage, in Portionen: festgeschrieben je ZEILEN_PORTION Commits, und der Lauf hört
@@ -113,9 +116,11 @@ def warnung_zeile(fn, a):
     """Eine offene Dependabot-Warnung als Zeile für die Tabelle warnungen, aus der API-Antwort."""
     abh, adv, verw = a.get("dependency") or {}, a.get("security_advisory") or {}, a.get("security_vulnerability") or {}
     paket = abh.get("package") or {}
-    behoben = (verw.get("first_patched_version") or {}).get("identifier")
+    # Befund 63: "" heisst gemessen ohne Fix (first_patched_version null), None heisst nicht angegeben; vorher hiess beides «noch ohne Fix».
+    fix = verw.get("first_patched_version", ...)
+    behoben = "" if fix is None else fix.get("identifier") if isinstance(fix, dict) and isinstance(fix.get("identifier"), str) else None
     return (fn, a.get("number"), paket.get("name") or "?", paket.get("ecosystem"), abh.get("manifest_path"), adv.get("severity"), behoben,
-            a.get("html_url") or "", adv.get("summary"), abh.get("scope"), a.get("created_at"), verw.get("vulnerable_version_range"),
+            a.get("html_url") or "", adv.get("summary"), abh.get("scope"), utc_zeit(a.get("created_at")), verw.get("vulnerable_version_range"),
             adv.get("ghsa_id"), adv.get("cve_id"))
 
 
@@ -136,9 +141,16 @@ def pruefen(c, r, stempel):
         # Nur die leere Liste heisst «keine Läufe» (02.12.2026): ein Eintrag, der null, leer oder ohne Ergebnis ist, ist eine gescheiterte
         # Abfrage. Vorher wurde aus null und {} «keine» und aus einem Eintrag nur mit Namen «ok», und ein bekannter Fehlschlag fiel weg.
         lauf = j["workflow_runs"][0] if j["workflow_runs"] else None
-        if j["workflow_runs"] and not (isinstance(lauf, dict) and isinstance(lauf.get("conclusion"), str) and lauf["conclusion"]):
-            raise github.ungueltig(f"repos/{fn}/actions/runs", "eine Liste von Läufen mit conclusion", lauf)
-        ci = ("fehlgeschlagen" if lauf["conclusion"] in FEHLGESCHLAGEN else "ok", lauf.get("name"), lauf.get("updated_at")) if lauf else ("keine", None, None)
+        if not j["workflow_runs"]:
+            # Eine leere Liste heisst nur «keine Läufe», wenn GitHub auch keine zählt (Befund 5)
+            if ganzzahl(j.get("total_count")) and j["total_count"] > 0:
+                raise github.nicht_gemessen(f"repos/{fn}/actions/runs", f"workflow_runs leer bei total_count {j['total_count']}")
+            ci = ("keine", None, None)
+        else:
+            ergebnis = lauf.get("conclusion") if isinstance(lauf, dict) else lauf
+            if ergebnis not in OK | FEHLGESCHLAGEN:
+                raise github.nicht_gemessen(f"repos/{fn}/actions/runs", f"conclusion {ergebnis!r}")
+            ci = ("fehlgeschlagen" if ergebnis in FEHLGESCHLAGEN else "ok", lauf.get("name"), utc_zeit(lauf.get("updated_at")))
     except github.GitHubFehler as e:
         if e.global_:
             raise
@@ -150,9 +162,10 @@ def pruefen(c, r, stempel):
         for a in offen:   # eine Warnung ohne Nummer oder Advisory ist keine Messung (02.12.2026): vorher zählte sie mit, und die bekannten Zeilen fielen weg
             if not (ganzzahl(a.get("number")) and isinstance(a.get("security_advisory"), dict)):
                 raise github.ungueltig(f"repos/{fn}/dependabot/alerts", "eine Liste von Warnungen mit number und security_advisory", a)
+        # Erst alle Einzelheiten, dann Summe und Messzeitpunkt (Befund 6): scheitert eine Warnung, bleibt der alte Stand ganz.
+        einzeln = [warnung_zeile(fn, a) for a in offen]
         gefunden = [(a.get("security_advisory") or {}).get("severity") for a in offen]
         sicher = ("ok", len(offen), max((g for g in gefunden if g in STUFEN), key=STUFEN.index, default=None))
-        einzeln = [warnung_zeile(fn, a) for a in offen]
     except github.GitHubFehler as e:
         if e.global_:
             raise
@@ -189,6 +202,8 @@ def dateien_eines(repo, sha):
         for f in j["files"]:   # fehlt ist nie 0 (02.12.2026): eine Datei ohne Namen oder Zeilenzahl ist eine gescheiterte Abfrage des Repos
             if not (isinstance(f, dict) and isinstance(f.get("filename"), str) and ganzzahl(f.get("additions")) and ganzzahl(f.get("deletions"))):
                 raise github.ungueltig(f"repos/{repo}/commits/{sha}", "ein Commit mit files aus filename, additions und deletions", f)
+            if not f["filename"] or f["additions"] < 0 or f["deletions"] < 0:
+                return None   # Befund 61: ein leerer Pfad oder eine negative Zahl ist kein Messwert, das Detail ist nicht verfügbar
             aus.append((f["filename"], f["additions"], f["deletions"]))
         if 'rel="next"' not in (kopf.get("Link") or ""):
             return aus, eltern
@@ -199,10 +214,13 @@ def token_messen():
     """Ablaufdatum des Tokens nach dem Weg unter Harte Grenzen (10.10.2026): der Kopf github-authentication-token-expiration der Antwort auf
     /rate_limit, die selbst kein Kontingent kostet. Geschrieben nach token.json neben der Datenbank, {"ablauf": Text oder null, "gemessen"};
     null heisst ein Token ohne Ablaufdatum. Scheitert die Abfrage, bleibt die alte Datei, und der Lauf geht weiter: die nächste Abfrage
-    zeigt einen globalen Fehler ohnehin."""
+    zeigt einen globalen Fehler ohnehin. Ein Kopf, der kein Datum ist (leer oder in anderer Form), ist keine Messung und ersetzt kein bekanntes
+    Datum (Befund 36)."""
     try:
         j, kopf = github.holen("rate_limit")
         ablauf = kopf.get("github-authentication-token-expiration")
+        if ablauf is not None and db.ablauf_lesen(ablauf) is None:
+            raise github.nicht_gemessen("rate_limit", f"Ablauf {str(ablauf)[:40]!r} ist kein Datum")
         # Ohne den Kopf heisst nur eine Antwort in der Form von rate_limit «Token ohne Ablauf» (02.12.2026); vorher schrieb auch null oder {} das.
         if not (isinstance(ablauf, str) or ablauf is None and isinstance(j, dict) and isinstance(j.get("resources"), dict)):
             raise github.ungueltig("rate_limit", "ein Objekt mit resources oder der Kopf mit dem Ablauf", ablauf if ablauf is not None else j)
@@ -233,6 +251,16 @@ def utc_text(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def utc_zeit(text):
+    """Ein Zeitstempel aus einer GitHub-Antwort als UTC mit Z (Bestandsaudit 20.12.2026, Befund 4), None für leer, ungültig oder ohne Zone. Eine
+    Stelle für Commits, Zweigköpfe, Actions-Läufe und Warnungen: die Datenbank vergleicht Zeitstempel als Text, «+02:00» stünde falsch."""
+    try:
+        d = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return utc_text(d.astimezone(timezone.utc)) if d.tzinfo else None
+
+
 def faellig(versuche, versucht, jetzt_):
     """Ein nicht verfügbarer Commit ist wieder dran, wenn seit dem letzten Versuch der Abstand dieser Stufe vergangen ist; nach dem
     letzten Abstand gilt er als dauerhaft ohne Zeilen."""
@@ -256,8 +284,9 @@ def zeilen_nachladen(c, frist_s=ZEILEN_FRIST_S, jetzt_=None):
     zuerst. Festgeschrieben je Portion: ein Abbruch verwirft höchstens die laufende Portion.
     404 und 422 (Commit oder Repo nicht mehr da) setzen «nicht verfügbar» (dateien_geladen = 0) mit Versuchen und Zeitpunkt, nie
     geladen; die Elternzahl bleibt NULL. Wiederholt wird nach ABSTAENDE_S. Ein anderer Fehler des Repos überspringt dessen übrige
-    Commits für diesen Lauf, nur ein globaler (Netz, 401, Ratenlimit) beendet das Nachladen. Liefert (geladen, noch offen, Fehler); der
-    Fehler ist der Text eines globalen Abbruchs, sonst None, und steht seit 10.10.2026 im Laufstatus (Audit O1)."""
+    Commits für diesen Lauf, nur ein globaler (Netz, 401, Ratenlimit) beendet das Nachladen. Liefert (geladen, nicht verfügbar, noch offen,
+    Fehler), getrennt seit Befund 57; der Fehler ist der Text eines globalen Abbruchs, sonst None, und steht seit 10.10.2026 im Laufstatus
+    (Audit O1)."""
     t0, jetzt_ = time.monotonic(), jetzt_ or db.jetzt(timezone.utc)
     grenze, stempel = utc_text(jetzt_ - timedelta(days=ZEILEN_TAGE)), utc_text(jetzt_)
     offen = [(sha, repo) for sha, repo, versuche, versucht in c.execute(
@@ -267,7 +296,7 @@ def zeilen_nachladen(c, frist_s=ZEILEN_FRIST_S, jetzt_=None):
     # Erst holen, dann schreiben: die Dateien einer Portion kommen über das Netz, geschrieben wird sie in EINER kurzen Transaktion.
     # Vorher stand die Schreibsperre offen, solange eine Portion geholt wurde (rund 9 s bei 20 Commits), und ein zweiter Schreiber
     # scheiterte nach 5 s mit «database is locked» (gemessen am 25.09.2026 um 03:00, Timer-Lauf neben einem Nachladelauf).
-    n, portion, gesperrt, abgewiesen, fehler = 0, [], set(), [], None
+    n, ohne, portion, gesperrt, abgewiesen, fehler = 0, 0, [], set(), [], None
     def schreiben():
         for repo_, e_ in abgewiesen:
             repo_fehler(c, repo_, e_, stempel)
@@ -302,11 +331,11 @@ def zeilen_nachladen(c, frist_s=ZEILEN_FRIST_S, jetzt_=None):
                 continue
             ergebnis = None
         portion.append((sha, ergebnis))
-        n += 1
+        n, ohne = n + (ergebnis is not None), ohne + (ergebnis is None)
         if len(portion) >= ZEILEN_PORTION:
             schreiben()
     schreiben()
-    return n, len(offen) - n, fehler
+    return n, ohne, len(offen) - n - ohne, fehler
 
 
 def main(alles=False, ende=None):
@@ -354,17 +383,20 @@ def kopf_da(fn, kopf):
 
 
 def commit_zeile(fn, x):
-    """Ein Eintrag der Commitliste als Zeile für commits; ein Eintrag ohne sha, Autordatum, Adresse oder Nachricht ist eine gescheiterte
-    Abfrage des Repos (Codex-Audit 11.10.2026), nicht ein Commit weniger und kein Abbruch des ganzen Laufs."""
+    """Ein Eintrag der Commitliste als Zeile für commits; ein Eintrag ohne sha, Adresse oder Nachricht ist eine gescheiterte Abfrage des Repos
+    (Codex-Audit 11.10.2026), nicht ein Commit weniger und kein Abbruch des ganzen Laufs. Bestandsaudit 20.12.2026: das Autordatum geht über
+    utc_zeit, ist es leer oder ungültig, liefert die Funktion None, der Commit ist übersprungen und das Repo teilweise gelesen (Befund 4); fehlt
+    parents, ist die Elternzahl unbekannt (None), und eine gespeicherte bleibt (Befund 1)."""
     try:
         k = x["commit"]
-        zeile = (x["sha"], fn, k["author"]["date"], k["author"]["email"], (x.get("author") or {}).get("login"),
-                 db.betreff(k["message"]), len(x.get("parents") or []))
+        eltern = x.get("parents")
+        zeile = (x["sha"], fn, utc_zeit(k["author"].get("date")), k["author"]["email"], (x.get("author") or {}).get("login"),
+                 db.betreff(k["message"]), len(eltern) if isinstance(eltern, list) else None)
     except (KeyError, TypeError, AttributeError) as e:
         raise github.ungueltig(f"repos/{fn}/commits", "eine Liste von Commits", x) from e
-    if not all(isinstance(v, str) for v in (zeile[0], zeile[2])):
-        raise github.ungueltig(f"repos/{fn}/commits", "eine Liste von Commits mit sha und Datum", x)
-    return zeile
+    if not isinstance(zeile[0], str):
+        raise github.ungueltig(f"repos/{fn}/commits", "eine Liste von Commits mit sha", x)
+    return zeile if zeile[2] else None
 UEBERLAPPUNG = timedelta(days=7)   # Commits werden über den sha nur einmal gespeichert; die Überlappung fängt spät gepushte ältere Commits
 
 
@@ -383,7 +415,7 @@ def werk(c, alles, ende=None):
     # Typprüfung der Repo-Liste (Codex-Audit 11.10.2026): ein Eintrag ohne Name, ID oder Default-Branch ist eine gescheiterte Abfrage des Laufs,
     # nie ein Repo weniger; ohne das hätte die Karenz ein solches Repo still ausgeblendet.
     for r in gelesen:
-        if not (isinstance(r.get("full_name"), str) and isinstance(r.get("id"), int) and isinstance(r.get("default_branch"), str)
+        if not (isinstance(r.get("full_name"), str) and ganzzahl(r.get("id")) and isinstance(r.get("default_branch"), str)
                 and isinstance(r.get("archived"), bool)):
             raise github.ungueltig("user/repos", "eine Liste von Repos mit full_name, id, default_branch und archived", r)
     alle = [r for r in gelesen if not r["archived"]]
@@ -441,15 +473,17 @@ def werk(c, alles, ende=None):
         if alles or not abg or br != r["default_branch"]:
             return None
         return utc_text(datetime.fromisoformat(abg.replace("Z", "+00:00")) - UEBERLAPPUNG)
-    repos = [r for r in alle if seit_von(r) is None or (r["pushed_at"] and r["pushed_at"] >= seit_von(r))]
+    # pushed_at und language sind Angaben, keine Schlüssel (Befund 2): fehlt pushed_at oder ist es ungültig, wird das Repo geholt.
+    repos = [r for r in alle if seit_von(r) is None or (p := utc_zeit(r.get("pushed_at"))) is None or p >= seit_von(r)]
     c.executemany("INSERT INTO repos (repo, default_branch, sprache, pushed_at, gesehen, id, html_url) VALUES (?,?,?,?,?,?,?) "
                   "ON CONFLICT(repo) DO UPDATE SET default_branch = excluded.default_branch, sprache = excluded.sprache, "
                   "pushed_at = excluded.pushed_at, gesehen = excluded.gesehen, id = excluded.id, html_url = excluded.html_url",
-                  [(r["full_name"], r["default_branch"], r["language"], r["pushed_at"], start, r["id"], r.get("html_url")) for r in alle])
+                  [(r["full_name"], r["default_branch"], r.get("language"), utc_zeit(r.get("pushed_at")), start, r["id"], r.get("html_url")) for r in alle])
     c.commit()
     # Fehler je Repo (403, 404, 451 …, Audit 25.09.2026): gespeichert in repos.fehler, das Repo ist für diesen Lauf übersprungen, die
     # übrigen laden weiter. Nur ein globaler Fehler (github.GitHubFehler.global_) beendet den Lauf. Vorher brach jeder Fehler alles ab.
     gesperrt = set()
+    behalten = set()   # Repos, deren Fehler dieser Lauf stehen lässt, ohne dass ihre Zweige ausfallen (Befund 4)
     neu = 0
 
     def festschreiben(zeilen):
@@ -457,7 +491,7 @@ def werk(c, alles, ende=None):
         nachgetragen (Erstbefüllung mit --alles). Liefert die Zahl der neuen Zeilen."""
         vorher = c.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
         c.executemany("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, autor_login, betreff, eltern) VALUES (?,?,?,?,?,?,?) "
-                      "ON CONFLICT(sha) DO UPDATE SET betreff = excluded.betreff, eltern = excluded.eltern", zeilen)
+                      "ON CONFLICT(sha) DO UPDATE SET betreff = excluded.betreff, eltern = COALESCE(excluded.eltern, commits.eltern)", zeilen)
         c.commit()
         return c.execute("SELECT COUNT(*) FROM commits").fetchone()[0] - vorher
 
@@ -503,7 +537,7 @@ def werk(c, alles, ende=None):
         # Ein neuer Default-Branch wird ganz geholt, die Commits des alten bleiben und zählen weiter (bekannte Grenze). Die Neuzuordnung aus
         # dem Audit (S4, 65f47a1) ist am 10.10.2026 zurückgenommen: ein sha gehört nur einem Repo (S1, nicht gebaut), sie löschte damit einen
         # Commit, den ein zweites Repo auf seinem Default-Branch trägt, und ein Abbruch mitten im Wechsel liess einen gemischten Bestand.
-        puffer, n, abgerufen, seite, fertig = [], 0, 0, erste, True
+        puffer, n, abgerufen, seite, fertig, auf_seite, luecke = [], 0, 0, erste, True, 0, 0
         try:
             # Ein neuer Import holt Seite 1 ohne sha und hält ihren ersten Commit als Kopf fest; danach blättert er mit sha=Kopf weiter.
             weiter = True
@@ -513,11 +547,16 @@ def werk(c, alles, ende=None):
                 for x in github.alle_seiten(f"repos/{fn}/commits", params, leer_bei_409=True):
                     zeile = commit_zeile(fn, x)
                     if not seit and not kopf:
-                        kopf = zeile[0]
+                        kopf = x["sha"]
                         c.execute("UPDATE repos SET import_kopf = ? WHERE repo = ?", (kopf, fn))
-                    puffer.append(zeile)
-                    if len(puffer) == PRO_SEITE:
-                        n, abgerufen, puffer, seite = n + festschreiben(puffer), abgerufen + len(puffer), [], seite + 1
+                    # Die Seite zählt jeden Eintrag, auch einen übersprungenen Commit (Befund 4): sonst verrutschte die Seitenzählung.
+                    auf_seite += 1
+                    if zeile:
+                        puffer.append(zeile)
+                    else:
+                        luecke += 1
+                    if auf_seite == PRO_SEITE:
+                        n, abgerufen, puffer, seite, auf_seite = n + festschreiben(puffer), abgerufen + len(puffer), [], seite + 1, 0
                         if seit is None:
                             c.execute("UPDATE repos SET import_seite = ? WHERE repo = ?", (seite, fn))
                             c.commit()
@@ -537,6 +576,15 @@ def werk(c, alles, ende=None):
             continue
         n, abgerufen = n + festschreiben(puffer), abgerufen + len(puffer)
         neu += n
+        if luecke:
+            # Befund 4: Commits ohne gültiges Autordatum sind übersprungen; das Repo ist teilweise gelesen, sein Abrufstand rückt nicht vor, und
+            # ein Erstimport beginnt im nächsten Lauf von vorn, damit die übersprungenen Seiten wieder dran sind.
+            behalten.add(fn)
+            repo_fehler(c, fn, github.nicht_gemessen(f"repos/{fn}/commits", f"{luecke} Commit(s) ohne gültiges Autordatum übersprungen"), start)
+            if seit is None:
+                c.execute("UPDATE repos SET import_seite = NULL, import_start = NULL, import_kopf = NULL, import_id = NULL WHERE repo = ?", (fn,))
+            c.commit()
+            continue
         if not fertig:
             print(f"{fn}: {abgerufen} abgerufen, {n} neu, Erstimport bis Seite {seite - 1}, der nächste Lauf setzt bei Seite {seite} fort")
             continue
@@ -573,8 +621,9 @@ def werk(c, alles, ende=None):
                 alt_sha, letzter = koepfe.get((r["full_name"], z["name"]), (None, None))
                 if sha != alt_sha or not letzter:
                     kopf, _ = github.objekt(f"repos/{r['full_name']}/commits/{sha}", commit=dict)
-                    datum_ = (kopf["commit"].get("author") or {}).get("date")
-                    if not isinstance(datum_, str):
+                    autor = kopf["commit"].get("author")   # Befund 3: author in anderer Form trifft nur dieses Repo
+                    datum_ = utc_zeit(autor.get("date")) if isinstance(autor, dict) else None
+                    if not datum_:
                         raise github.ungueltig(f"repos/{r['full_name']}/commits/{sha}", "ein Commit mit commit.author.date", kopf["commit"])
                     letzter = min(datum_, jetzt())
                 zweige.append((r["full_name"], z["name"], v["ahead_by"], v["behind_by"], letzter, sha))
@@ -591,7 +640,7 @@ def werk(c, alles, ende=None):
     for r in alle:
         frist(f"beim Prüfen von {r['full_name']}")
         pruefen(c, r, start)
-    c.executemany("UPDATE repos SET fehler = NULL, fehler_utc = NULL WHERE repo = ?", [(r["full_name"],) for r in alle if r["full_name"] not in gesperrt])
+    c.executemany("UPDATE repos SET fehler = NULL, fehler_utc = NULL WHERE repo = ?", [(r["full_name"],) for r in alle if r["full_name"] not in gesperrt | behalten])
     c.commit()   # das Werk zuerst festschreiben, die Buchführung danach
     laufzeile(c, start, neu, gesperrte_zahl(c, start))
     # Codezeilen nach der Laufzeile: das Nachladen des Altbestands verlängert den Lauf, darf aber weder die Karenz noch das Alter
@@ -600,8 +649,8 @@ def werk(c, alles, ende=None):
     fehler = None
     try:
         # Das Nachladen bekommt höchstens die Restzeit der Frist abzüglich 20 s für den Abschluss.
-        geladen, rest, fehler = zeilen_nachladen(c, frist_s=min(ZEILEN_FRIST_S, ende - time.monotonic() - 20))
-        print(f"Codezeilen: {geladen} geladen, {rest} offen")
+        geladen, ohne, rest, fehler = zeilen_nachladen(c, frist_s=min(ZEILEN_FRIST_S, ende - time.monotonic() - 20))
+        print(f"Codezeilen: {geladen} geladen, {ohne} nicht verfügbar, {rest} offen")
         # Ein Repo, das erst beim Nachladen abgewiesen wurde, macht den Lauf nachträglich zum Teilerfolg.
         c.execute("UPDATE laeufe SET teilweise = ? WHERE gestartet_utc = ?", (gesperrte_zahl(c, start), start))
         c.commit()

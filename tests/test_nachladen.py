@@ -84,7 +84,8 @@ def nachladen(zeit):
     try:
         c = db.verbinden(schreibend=True)
         try:
-            return sammler.zeilen_nachladen(c, jetzt_=zeit)[:2]   # (geladen, offen); der Fehlertext steht in test_audit o1
+            g, ohne, offen, _ = sammler.zeilen_nachladen(c, jetzt_=zeit)   # seit Befund 57 getrennt; der Fehlertext steht in test_audit o1
+            return g + ohne, offen   # (bearbeitet, offen) wie vorher
         finally:
             c.close()
     finally:
