@@ -42,7 +42,9 @@ for wort in ("Kundenseite", "Preisbeobachter", "gitpuls", "Trainingslog", "Beisp
     assert wort in s, wort
 satz, ab = web.server_lage(beispiel)
 assert satz.startswith("gitpuls: Timer gitpuls-server fehlt. Neustart der Maschine nötig, Grund nicht gemeldet. Sonst laufen alle vier Dienste"), satz
-assert "älter als" not in s and '>Neustart</span><span><span class="glut">nötig</span>, Grund nicht gemeldet</span>' in s
+# «seit» auch ohne Paketliste (Bestandsaudit 20.12.2026, Befund 60): das Beispiel trägt neustart_seit_utc, aber keine Pakete
+seit_beispiel = web.fmt.zeitpunkt(datetime(2026, 12, 10, 5, 25, tzinfo=timezone.utc).astimezone(web.TZ), mit_jahr=False)
+assert "älter als" not in s and f'>Neustart</span><span><span class="glut">nötig</span>, seit {seit_beispiel}, Grund nicht gemeldet</span>' in s
 
 # 2a: Grund für den Neustart aus /var/run/reboot-required.pkgs (15.11.2026): bis zwei Pakete mit Namen, ab drei die ersten zwei und der Rest.
 # Seit 2.10.0 sagen Lagesatz und Kasten, dass ein eingespieltes Update erst nach dem Neustart der Maschine wirkt, und der Kasten seit wann
@@ -70,12 +72,13 @@ for pakete_, sl_de, mz_de, sl_en, mz_en in (
                 h_ = web.server_html(mit_grund, jetzt)
                 assert f'<span class="glut">{web.t("mz.noetig")}</span>, {web.html.escape(wert_)}</span>' in h_, (wert_, h_[h_.index("glut\">" + web.t("mz.noetig")) - 80:][:300])
                 assert (seit_wort + " ") not in web.server_lage(mit_grund)[0]
-for sp, sl_, mz_ in (("de", "Neustart der Maschine nötig, Grund nicht gemeldet.", '<span class="glut">nötig</span>, Grund nicht gemeldet</span>'),
-                     ("en", "Machine restart required, reason not reported.", '<span class="glut">required</span>, reason not reported</span>')):
+for sp, sl_, mz_ in (("de", "Neustart der Maschine nötig, Grund nicht gemeldet.", '<span class="glut">nötig</span>, seit {}, Grund nicht gemeldet</span>'),
+                     ("en", "Machine restart required, reason not reported.", '<span class="glut">required</span>, since {}, reason not reported</span>')):
     ohne_ = json.loads(json.dumps(beispiel))
-    ohne_["zustand"]["neustart_pakete"] = []   # ohne Paketliste auch kein «seit», obwohl neustart_seit_utc da ist
-    with sprache.gilt(sp):
-        assert sl_ in web.server_lage(ohne_)[0] and mz_ in web.server_html(ohne_, jetzt), sp
+    ohne_["zustand"]["neustart_pakete"] = []   # ohne Paketliste trotzdem «seit», neustart_seit_utc ist da (Befund 60)
+    with sprache.gilt(sp), web.fmt.gilt(web.fmt.waehlen(sp)):
+        mz_ = mz_.format(web.fmt.zeitpunkt(datetime(2026, 12, 10, 5, 25, tzinfo=timezone.utc).astimezone(web.TZ), mit_jahr=False))
+        assert sl_ in web.server_lage(ohne_)[0] and mz_ in web.server_html(ohne_, jetzt), (sp, mz_)
 
 # 2b: ohne Abweichungen der Normalsatz, ohne Warnfarbe; mit gestopptem Container und gescheitertem Lauf zuerst die Abweichung
 beispiel["zustand"]["neustart_noetig"] = False
@@ -443,6 +446,9 @@ iso_f = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 c = db.verbinden(schreibend=True)
 c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/f', 'main', ?)", (iso_f(jf),))
 c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES ('f1', 'fernwerk-studio/f', ?, 'dev@fernwerk-studio.example', 'f')", (iso_f(jf - timedelta(hours=1)),))
+# die Prüfzeile eines Sammellaufs; ohne sie ist das Repo seit Bestandsaudit Befund 39 nicht gemessen
+c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) VALUES ('fernwerk-studio/f', 'keine', 'ok', 'x', 'x', 'x')")
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 def frist_fall(zweige_, sprache="de"):
     c_ = db.verbinden(schreibend=True); c_.execute("DELETE FROM zweige")
@@ -1148,7 +1154,9 @@ for vorher, nachher, repos in ((vorher7, k7, ("in 1 Repo", "in 2 Repos")), (vorh
     assert sum(nachher["tage"]) == sum(vorher["tage"]) + 1 if "tage" in vorher else nachher["voll"][-1] == vorher["voll"][-1] + 1, vorher["label"]
     assert vorher["zeile2"].endswith(repos[0]) and nachher["zeile2"].endswith(repos[1]), (vorher["zeile2"], nachher["zeile2"])
 s = seite()
-assert "geloescht" not in s, "Kopf und Karten zählen weiter nach der Karenz"
+# Kopf und Karten zählen weiter nach der Karenz: keine Projektzeile, die Repozahl bleibt. Lagesatz und Ring rechnen seit Bestandsaudit Befund 12
+# aus derselben Menge wie die Kacheln und dürfen das Repo nennen.
+assert 'id="p-fernwerk-studio_2f_geloescht"' not in s and 'href="#p-fernwerk-studio_2f_geloescht"' not in s, "Kopf und Karten zählen weiter nach der Karenz"
 assert [(t, n) for t, n, _, _ in gruppen_von(s)] == [("aktiv", 1), ("Ohne Commits diese Woche", 2)], "Zahl unverändert: neu, ruhig, aussetzer; geloescht bleibt draussen"
 # Ein Repo, dessen einziger Commit nach jetzt liegt, verändert weder Zahl noch Kurve noch Repozahl: alle drei
 # Werte stammen aus einer Abfrage mit Unter- und Obergrenze.
@@ -1260,6 +1268,7 @@ for i, (zeitpunkt, betreff) in enumerate(roh_w):
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, 'fernwerk-studio/w', ?, 'dev@fernwerk-studio.example', ?)",
               (f"w{i}", zeitpunkt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), betreff))
 c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/w', 'main', ?)", (web.iso_utc(jw.astimezone(timezone.utc)),))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 with db.verbinden() as c2:
     kw_mi = web.kacheldaten(c2, jw.date(), jw)[1]
@@ -1280,6 +1289,7 @@ c.executemany("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, b
               [(f"v{i}", datetime(2026, 9, t_, h_, m_, s_, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
                for i, (t_, h_, m_, s_) in enumerate(((9, 11, 59, 59), (9, 12, 0, 0), (10, 9, 0, 0)))])
 c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/w2', 'main', ?)", (web.iso_utc(jw.astimezone(timezone.utc)),))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 grenze_vw = datetime(2026, 9, 9, 12, 0, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 mo_vw = datetime(2026, 9, 7, 0, 0, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1318,6 +1328,7 @@ for i, (m_, d_, h_) in enumerate(roh_u):
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, 'fernwerk-studio/u', ?, 'dev@fernwerk-studio.example', 'u')",
               (f"u{i}", datetime(2026, m_, d_, h_, 0, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
 c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/u', 'main', ?)", (web.iso_utc(ju.astimezone(timezone.utc)),))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 with db.verbinden() as c2:
     var_u = web.kachelvarianten(c2, ju.date(), ju)
@@ -1601,6 +1612,7 @@ for i, (repo, t) in enumerate(roh_m):
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, ?, ?, 'dev@fernwerk-studio.example', 'b')", (f"m{i}", repo, t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
 for repo in ("fernwerk-studio/voll", "fernwerk-studio/einwoche", "fernwerk-studio/leer", "fernwerk-studio/klein", "fernwerk-studio/eins", "fernwerk-studio/zwei", "fernwerk-studio/einvoll", "fernwerk-studio/mitte", "fernwerk-studio/tage"):
     c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES (?, 'main', ?)", (repo, jm.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 s_m = web.seite(jetzt=jm)
 with db.verbinden() as c2:
@@ -1688,6 +1700,7 @@ for sha, repo, t, b in roh_z:
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, ?, ?, 'dev@fernwerk-studio.example', ?)", (sha, repo, t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), b))
 for repo in ("fernwerk-studio/y", "fernwerk-studio/z"):
     c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES (?, 'main', ?)", (repo, jm.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 s_z = web.seite(jetzt=jm)
 bis_jetzt = [(repo, t, b) for _, repo, t, b in roh_z if t <= jm]
@@ -2429,6 +2442,8 @@ c = db.verbinden(schreibend=True)
 jk = datetime(2026, 9, 24, 12, 0, tzinfo=web.TZ)
 for r in ("a", "b", "c", "d"):
     c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES (?, 'main', ?)", (f"fernwerk-studio/{r}", web.iso_utc(jk.astimezone(timezone.utc))))
+    # die Prüfzeile eines Sammellaufs; ohne sie ist das Repo seit Bestandsaudit Befund 39 nicht gemessen
+    c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) VALUES (?, 'keine', 'ok', 'x', 'x', 'x')", (f"fernwerk-studio/{r}",))
 roh_k = [("a", 22, i) for i in range(5)] + [("b", 23, i) for i in range(3)] + [("c", 21, i) for i in range(2)] + [("weg", 22, i) for i in range(2)] \
         + [("c", 19, i) for i in range(3)] + [("c", 20, i) for i in range(3)]
 for i, (r, tag, m) in enumerate(roh_k):
@@ -2436,6 +2451,7 @@ for i, (r, tag, m) in enumerate(roh_k):
               (f"k{i}", f"fernwerk-studio/{r}", datetime(2026, 9, tag, 10, m, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
 for r, name in (("a", "work/x"), ("b", "work/x"), ("c", "work/x"), ("d", "feature/y")):
     c.execute("INSERT INTO zweige (repo, name, ahead, behind, letzter_utc) VALUES (?, ?, 2, 0, '2026-09-20T10:00:00Z')", (f"fernwerk-studio/{r}", name))   # 4 Tage vor jk: älter als die Zweigfrist
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 sk = web.seite(jetzt=jk)
 with db.verbinden() as c2:
@@ -2607,6 +2623,7 @@ c = db.verbinden(schreibend=True)
 c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/solo', 'main', ?)", (web.iso_utc(jk.astimezone(timezone.utc)),))
 c.executemany("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, 'fernwerk-studio/solo', ?, 'dev@fernwerk-studio.example', 's')",
               [(f"so{i}", datetime(2026, 9, 22, 9, i, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")) for i in range(3)])
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 s_1 = web.seite(jetzt=jk)
 assert [(k, round(l, 3)) for k, l, _ in segmente_von(s_1)] == [("s1", 100.0)] * 2 and legende_von(s_1) == [("s1", "solo", "3", "100%")] * 2 and s_1.count("blockfehler") == 0, segmente_von(s_1)
@@ -2645,6 +2662,7 @@ for i in range(13):
     tag = datetime(2026, 9, 22 if i < 5 else 17 - i % 7, 9, i, tzinfo=web.TZ)   # g00 bis g04 in dieser Woche, der Rest davor
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff) VALUES (?, ?, ?, 'dev@fernwerk-studio.example', 'g')",
               (f"g{i}", f"fernwerk-studio/g{i:02d}", tag.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 gruppen_seite = lambda jz_: gruppen_von(web.seite(jetzt=jz_))
 g2 = gruppen_seite(jg)
@@ -2659,7 +2677,7 @@ assert [(t, n, lin) for t, n, lin, _ in g_alle] == [("aktiv", 5, False)], g_alle
 # Teil A (25.09.2026): die ruhende Gruppe ist ein Aufklapper, ohne Parameter zu, mit ?ruhend=offen offen, beides schon im
 # HTML des Servers; die aktive Gruppe bleibt immer offen. Über den echten Handler, damit das Lesen des Parameters mitgeprüft ist.
 c = db.verbinden(schreibend=True)
-c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/g09', 'main', ?)", (web.iso_utc(jg.astimezone(timezone.utc)),)); c.commit(); c.close()
+c.execute("INSERT INTO repos (repo, default_branch, gesehen) VALUES ('fernwerk-studio/g09', 'main', ?)", (web.iso_utc(jg.astimezone(timezone.utc)),)); c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos"); c.commit(); c.close()
 def seite_ueber(pfad):
     h_ = web.Handler.__new__(web.Handler); h_.wfile = io.BytesIO(); h_.kopf_nur = False; h_.headers = {}
     h_.send_response = lambda code: setattr(h_, "code", code); h_.send_header = lambda *a: None; h_.end_headers = lambda: None
@@ -2717,6 +2735,7 @@ roh_mg = [("m1", 16, 9, 1, "Arbeit eins"), ("m2", 16, 10, None, "Arbeit zwei, Al
 for sha, tag, h, el, b in roh_mg:
     c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, betreff, eltern) VALUES (?, 'fernwerk-studio/m', ?, 'dev@fernwerk-studio.example', ?, ?)",
               (sha, datetime(2026, 9, tag, h, 0, tzinfo=web.TZ).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), b, el))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 with db.verbinden() as c2:
     km = web.kacheldaten(c2, jm_.date(), jm_)
@@ -2851,6 +2870,7 @@ for i, (r_, tage_, plus_, minus_) in enumerate((("fernwerk-studio/alpha", 0, 450
         c.execute("INSERT INTO commit_dateien (sha, pfad, plus, minus) VALUES (?, ?, ?, ?)", (sha, f"src/d{j}.py", p_, m_))
         plus_, minus_, j = plus_ - p_, minus_ - m_, j + 1
 c.execute("INSERT INTO zweige (repo, name, ahead, behind, letzter_utc) VALUES ('fernwerk-studio/beta', 'feature/lang', 2, 0, ?)", (iso_l(jl - timedelta(days=4)),))
+c.execute("INSERT OR IGNORE INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) SELECT repo, 'keine', 'ok', 'x', 'x', 'x' FROM repos")   # Prüfzeile wie ein Sammellauf (Befund 39)
 c.commit(); c.close()
 with db.verbinden() as c2:
     plus_w, minus_w = c2.execute("SELECT SUM(plus), SUM(minus) FROM commit_dateien d JOIN commits m ON m.sha = d.sha WHERE m.zeitstempel_utc >= ?",
@@ -2945,7 +2965,7 @@ assert '<span class="pbefund">Zweig feature/lang +2</span>' in summary_von(sl, "
 # Eintrag und das Paar «Server» im Aufklappdetail tragen laufenden Stand, Zahl hinter main und die Betreffe aus deploy.json. Nur bildrelevante
 # Rückstände sind ein Befund.
 # deploy.json je Dienst mit Repo und Zeitpunkt seit 11.10.2026 (Codex-Audit, Befunde 7 und 9)
-web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "gemessen": web.iso_utc(jl), "tag": "aaa1111", "origin_main": "bbb2222", "hinter": 2, "bildrelevant": 1,
+web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "gemessen": web.iso_utc(jl), "tag": "aaa1111", "origin_main": "bbb2222", "branch": "main", "hinter": 2, "bildrelevant": 1,
                                                  "commits": [{"sha": "bbb2222", "betreff": "Zweiter"}, {"sha": "ccc3333", "betreff": "Erster <b>"}]}}))
 ss = web.seite(jetzt=jl)
 srv = '<span translate="no">aaa1111</span>, 2 hinter main: <span translate="no">bbb2222 Zweiter</span>; <span translate="no">ccc3333 Erster &lt;b&gt;</span>'
@@ -2979,7 +2999,7 @@ for sprache_, kurz_, art_, ps_ in (("de", "Server 1 mit neuerer Version v1.0.4",
     assert kurz_ in summary_von(sr, "fernwerk-studio/beta") and f'<a href="#hb-server-fernwerk-studio_2f_beta">{kurz_}</a>' in zeile_von(sr, "fernwerk-studio/beta"), summary_von(sr, "fernwerk-studio/beta")[-300:]
     assert f'<dd><span translate="no">1.0.3</span>, {ps_}</dd>' in zeile_von(sr, "fernwerk-studio/beta"), zeile_von(sr, "fernwerk-studio/beta")[-600:]
 # Lagesatz und Überschrift je Fall aus art_satz: nur Release, Release und Commit-Bild gemischt, nur Commit-Bild (bleibt «hinter main»).
-rel_k, com_k = {"server_befund": True, "server": {"neuer": "1.0.4"}, "branch": "main"}, {"server_befund": True, "server": {}, "branch": "main"}
+rel_k, com_k = {"server_befund": True, "server": {"neuer": "1.0.4"}, "branch": "main"}, {"server_befund": True, "server": {"branch": "main"}, "branch": "main"}   # der Zweig aus deploy.json (Befund 72)
 for sprache_, erwartet in (("de", ("Für einen Dienst ist die neuere Version v1.0.4 verfügbar.", "Zwei Dienste laufen hinter main oder haben eine neuere Version (v1.0.4).",
                                    "Ein Dienst läuft hinter main.", "Dienste hinter main oder mit neuerer Version v1.0.4")),
                            ("en", ("Newer version v1.0.4 is available for one service.", "Two services are behind main or have a newer version (v1.0.4).",
@@ -2987,7 +3007,7 @@ for sprache_, erwartet in (("de", ("Für einen Dienst ist die neuere Version v1.
     with sprache.gilt(sprache_):
         assert (web.art_satz("server", "lage.server", 1, [rel_k]), web.art_satz("server", "lage.server", 2, [rel_k, com_k]), web.art_satz("server", "lage.server", 1, [com_k]),
                 web.art_satz("server", "bf.server", 2, [rel_k, com_k])) == erwartet, sprache_
-web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "gemessen": web.iso_utc(jl), "tag": "aaa1111", "origin_main": "bbb2222", "hinter": 2, "bildrelevant": 0, "commits": []}}))
+web.DEPLOY.write_text(json.dumps({"beta": {"repo": "fernwerk-studio/beta", "gemessen": web.iso_utc(jl), "tag": "aaa1111", "origin_main": "bbb2222", "branch": "main", "hinter": 2, "bildrelevant": 0, "commits": []}}))
 ss0 = web.seite(jetzt=jl)
 assert '<span id="handlung-server">0 Dienste hinter main</span></p>' in ss0 and "hb-server" not in ss0 and '<dt>Server</dt><dd><span translate="no">aaa1111</span></dd>' in zeile_von(ss0, "fernwerk-studio/beta"), "ohne bildrelevanten Rückstand kein Befund"
 web.DEPLOY.unlink()

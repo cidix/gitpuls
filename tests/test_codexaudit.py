@@ -293,6 +293,8 @@ def m6():
     jz = jetzt.astimezone(web.TZ)
     c = db.verbinden(schreibend=True)
     repo_zeile(c, "o/x")
+    # die Prüfzeile, die jeder Sammellauf schreibt; ohne sie ist das Repo seit Bestandsaudit Befund 39 nicht gemessen
+    c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) VALUES ('o/x', 'keine', 'ok', 'x', 'x', 'x')")
     c.commit(); c.close()
     vorlage = beispiel()["dienste"][0]
     web.SERVER.write_text(json.dumps({**beispiel(), "erhoben_utc": iso(jetzt),
@@ -1316,6 +1318,181 @@ def ba30():
         db.verbinden(schreibend=True).close()
     c = sqlite3.connect(pfad)
     assert c.execute("SELECT dateien_geladen FROM commits WHERE sha = 'a'").fetchone()[0] is None
+
+
+
+# Klasse D: Fenster und Zählmengen.
+
+def ba_server(web, **zustand):
+    """server.json aus dem Beispiel, frisch, mit geändertem Zustand; liefert das Objekt."""
+    s = beispiel()
+    s["erhoben_utc"] = web.iso_utc()
+    s["zustand"].update(zustand)
+    web.SERVER.write_text(json.dumps(s))
+    return s
+
+
+@pruefung("ba13", "Bestandsaudit 13: die Obergrenze eines Fensters rechnet in UTC, auch in der zweiten 02-Uhr-Stunde")
+def ba13():
+    _, web = umgebung()
+    from zoneinfo import ZoneInfo
+    jetzt = datetime(2026, 10, 25, 2, 30, 15, 500000, tzinfo=ZoneInfo("Europe/Zurich"), fold=1)   # zweite 02-Uhr-Stunde, 01:30:15.5Z
+    assert web.obergrenze(jetzt) == "2026-10-25T01:30:16Z", web.obergrenze(jetzt)
+
+
+@pruefung("ba48", "Bestandsaudit 48: alle Blöcke einer Antwort lesen in einer Lesetransaktion")
+def ba48():
+    db, web = umgebung()
+    gesehen = []
+    echt = web.lage_block
+    web.lage_block = lambda c, *a: gesehen.append(c.in_transaction) or echt(c, *a)
+    web.seite()
+    assert gesehen == [True], gesehen
+
+
+@pruefung("ba70", "Bestandsaudit 70: der Hilfetext des Rückblicks zählt keine Zukunftscommits")
+def ba70():
+    db, web = umgebung()
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        commit(c, "a1", "o/a", jetzt - timedelta(days=1))
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, eltern) VALUES ('z1', 'o/a', ?, 'dev@example.org', NULL)", (iso(jetzt + timedelta(days=2)),))
+    with db.verbinden() as c:
+        rb = web.rueckblick_block(c, jetzt.date(), jetzt, "30")
+    assert "ohne Elternzahl" not in rb, rb[:300]
+
+
+@pruefung("ba49", "Bestandsaudit 49: jede zählende Abfrage über commits in app/web.py endet bei jetzt")
+def ba49():
+    quelle = (WURZEL / "app" / "web.py").read_text()
+    ohne = [m.group(0)[:120] for m in re.finditer(r'(?s)SELECT[^"]*?FROM commits WHERE.*?(?:\)|")\s*(?:,|\n)', quelle)
+            if "IN_ADRESSEN" in m.group(0) and "zeitstempel_utc <" not in m.group(0)]
+    assert not ohne, ohne
+
+
+@pruefung("ba74", "Bestandsaudit 74: app/abfragen.sql zählt weder Merges noch Zukunftscommits, die Gegenprobe trägt eine Elternzahl")
+def ba74():
+    db, _ = umgebung()
+    jetzt = datetime.now(timezone.utc)
+    with db.verbinden(schreibend=True) as c:
+        commit(c, "a1", "o/a", jetzt - timedelta(days=1))
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, eltern) VALUES ('m1', 'o/a', ?, 'dev@example.org', 2)", (iso(jetzt - timedelta(days=1)),))
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, eltern) VALUES ('z1', 'o/a', ?, 'dev@example.org', 1)", (iso(jetzt + timedelta(days=1)),))
+    abfragen = [a.strip() for a in re.split(r";\s*\n", (WURZEL / "app" / "abfragen.sql").read_text()) if "SELECT" in a]
+    with db.verbinden() as c:
+        for a in abfragen:
+            a = "\n".join(z for z in a.splitlines() if not z.strip().startswith("--"))
+            werte = {"seit": iso(jetzt - timedelta(days=400)), "jetzt": iso(jetzt), "a1": "dev@example.org", "a2": "", "a3": ""}
+            n = sum(r[1] for r in c.execute(a, werte))
+            assert n == 1, (a[:160], n)
+    assert "eltern" in (WURZEL / "tests" / "gegenprobe.py").read_text().split("def befuellen", 1)[1].split("def roh", 1)[0], "die Testdaten der Gegenprobe tragen eine Elternzahl"
+
+
+@pruefung("ba12", "Bestandsaudit 12: der Lagesatz rechnet aus derselben Menge wie Ring und Kacheln, der Heute-Link nur mit Ziel")
+def ba12():
+    db, web = umgebung()
+    jetzt = datetime.now(web.TZ)
+    alt = iso(datetime.now(timezone.utc) - timedelta(days=3))
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/sichtbar")
+        repo_zeile(c, "o/weg", gesehen=alt)   # aus der Karenz gefallen, seine Commits zählen in Kacheln und Ring weiter
+        commit(c, "s1", "o/sichtbar", jetzt - timedelta(minutes=30))   # repo_zeile legt die Laufzeile an, die Karenz rechnet gegen sie
+        for i in range(3):
+            commit(c, f"w{i}", "o/weg", jetzt - timedelta(minutes=10 + i))
+    h = web.seite()
+    lage = h[h.index('<div class="lage">'):h.index('<div class="tiles3">')]
+    assert "am meisten weg" in lage, lage[:400]
+    assert 'href="#p-o_2f_weg"' not in h and 'id="p-o_2f_sichtbar"' in h and 'href="#p-o_2f_sichtbar"' in h, "Heute-Link nur mit Projektzeile"
+
+
+@pruefung("ba71", "Bestandsaudit 71: Lagesatz und Kopfzahl aus derselben Rechnung, samt Token und Messlücken")
+def ba71():
+    db, web = umgebung()
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        c.execute("INSERT INTO pruefungen (repo, ci, sicherheit, gesehen, ci_gemessen, sicher_gemessen) VALUES ('o/a', 'keine', 'ok', 'x', 'x', 'x')")
+    web.TOKEN.write_text("{kaputt")
+    h = web.seite()
+    lage = h[h.index('<div class="lage">'):h.index('<div class="tiles3">')]
+    assert '<div class="n befunde"><b>1</b>' in lage and "Punkt mit Handlungsbedarf" in lage, lage[:1500]
+
+
+@pruefung("ba72", "Bestandsaudit 72: der Zweig, hinter dem ein Dienst läuft, kommt aus einer Quelle")
+def ba72():
+    db, web = umgebung()
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a", branch="main")
+    web.DEPLOY.write_text(json.dumps({"dienst": {"repo": "o/a", "tag": "abc1234", "origin_main": "def5678", "branch": "trunk", "hinter": 2, "bildrelevant": 2,
+                                                 "commits": [], "gemessen": web.iso_utc()}}))
+    h = web.seite()
+    hb = h[h.index('id="handlung"'):]
+    assert "hinter trunk" in hb and "hinter main" not in hb, hb[:800]
+
+
+@pruefung("ba11", "Bestandsaudit 11: Codezeilen mit nicht verfügbaren Details stehen als Teilsumme «x von y» in Kachel und Projekt")
+def ba11():
+    db, web = umgebung()
+    jetzt = datetime.now(web.TZ)
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+        commit(c, "a1", "o/a", jetzt - timedelta(minutes=20))
+        commit(c, "a2", "o/a", jetzt - timedelta(minutes=10))
+        c.execute("UPDATE commits SET dateien_geladen = 0 WHERE sha = 'a2'")
+        c.execute("INSERT INTO commit_dateien (sha, pfad, plus, minus) VALUES ('a1', 'x.py', 5, 1)")
+    h = web.seite()
+    kacheln = h[h.index('<div class="tiles3">'):h.index('id="handlung"')]
+    projekt = h[h.index('id="p-o_2f_a"'):]
+    projekt = projekt[:projekt.index("</details>")]
+    assert "1 von 2" in kacheln and "1 von 2" in projekt, (kacheln.count("1 von 2"), projekt.count("1 von 2"))
+
+
+@pruefung("ba39", "Bestandsaudit 39: ein Repo ohne Prüfzeile ist nicht gemessen, nie «Kein Handlungsbedarf»")
+def ba39():
+    db, web = umgebung()
+    with db.verbinden(schreibend=True) as c:
+        repo_zeile(c, "o/a")
+    h = web.seite()
+    assert "Kein Handlungsbedarf" not in h and 'id="hb-messung-o_2f_a"' in h, h[h.index('<div class="n befunde">'):][:300]
+
+
+@pruefung("ba21", "Bestandsaudit 21: ein Anteil über 100 % steht als «x von y» ohne Prozent, eine Paketanzahl, die keine Zahl ist, heisst nicht gemessen")
+def ba21():
+    db, web = umgebung()
+    s = ba_server(web, pakete_upgradebar="viele")
+    s["zustand"]["ram_belegt_bytes"] = s["maschine"]["ram_bytes"] * 2
+    web.SERVER.write_text(json.dumps(s))
+    h = web.seite()
+    ram = h[h.index('<span class="mk">Arbeitsspeicher</span>'):]
+    ram = ram[:ram.index("</div>")]
+    pakete = h[h.index('<span class="mk">Pakete</span>'):]
+    pakete = pakete[:pakete.index("</div>")]
+    assert "200" not in ram and "%" not in ram and " von " in ram, ram
+    assert "nicht gemessen" in pakete and "viele" not in pakete, pakete
+
+
+@pruefung("ba47", "Bestandsaudit 47: ein Rückstand in Releases heisst Versionen, nicht Commits")
+def ba47():
+    db, web = umgebung()
+    s = ba_server(web)
+    eintrag = {"repo": s["dienste"][0]["repo"], "tag": "2.9.7", "origin_main": "v2.10.0", "branch": "v2.10.0", "hinter": 2, "bildrelevant": 2,
+               "gleich": False, "neuer": "2.10.0", "commits": [], "gemessen": web.iso_utc()}
+    s["dienste"][0]["deploy"] = eintrag
+    web.SERVER.write_text(json.dumps(s))
+    web.DEPLOY.write_text(json.dumps({s["dienste"][0]["name"]: eintrag}))
+    h = web.seite()
+    d = h[h.index('class="tile dienste"'):h.index('class="fuss"')]
+    stand = d[d.index("Deploy-Stand"):][:300]
+    assert "Commit" not in stand and "Version" in stand, stand
+
+
+@pruefung("ba60", "Bestandsaudit 60: der Neustart nennt «seit» auch ohne Paketliste")
+def ba60():
+    db, web = umgebung()
+    ba_server(web, neustart_noetig=True, neustart_pakete=None, neustart_seit_utc="2026-12-10T05:25:00Z")
+    h = web.seite()
+    z = h[h.index('<span class="mk">Neustart</span>'):][:300]
+    assert "seit" in z and "Grund nicht gemeldet" in z, z
 
 
 if __name__ == "__main__":

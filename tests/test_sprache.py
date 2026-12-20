@@ -30,7 +30,7 @@ assert set(de.T) == set(en.T), sorted(set(de.T) ^ set(en.T))
 quelle = (WURZEL / "app" / "web.py").read_text()
 # Genannt ist ein Schlüssel als Zeichenkette in web.py (direkt in t() oder über eine Variable), dazu die zusammengesetzten rb.* und js.*.
 genannt = {k for k in de.T if f'"{k}"' in quelle or f"'{k}'" in quelle} | set(re.findall(r'\bt\(\s*["\']([\w.]+)["\']', quelle)) \
-    | {f"rb.{s}" for s in web.RUECKBLICK} | {f"js.{k}" for k in web.JS_TEXTE}
+    | {f"rb.{s}" for s in web.RUECKBLICK} | {f"lage.{a}" for a, _ in web.BEFUND_ARTEN} | {f"js.{k}" for k in web.JS_TEXTE}
 assert genannt <= set(de.T), sorted(genannt - set(de.T))
 assert set(de.T) <= genannt, ("ungenutzte Schlüssel", sorted(set(de.T) - genannt))
 

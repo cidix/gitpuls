@@ -33,14 +33,15 @@ def befuellen(zeilen):
     db.DB = type(db.DB)(tempfile.mkdtemp()) / "gegenprobe.db"
     c = db.verbinden(schreibend=True)
     for i, (t, adresse) in enumerate(zeilen):
-        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse) VALUES (?, 'fernwerk-studio/probe', ?, ?)", (f"g{i}", t, adresse))
+        # mit Elternzahl wie ein geholter Commit (Bestandsaudit 20.12.2026, Befund 74); Merges zählen nirgends, auch nicht in der Erwartung
+        c.execute("INSERT INTO commits (sha, repo, zeitstempel_utc, autor_adresse, eltern) VALUES (?, 'fernwerk-studio/probe', ?, ?, 1)", (f"g{i}", t, adresse))
     c.commit(); c.close()
 
 
 def roh(von, bis):
     """Eigene Commits mit Zürcher Datum in [von, bis], als halboffenes UTC-Intervall über die Rohzeilen."""
     c = sqlite3.connect(f"file:{db.DB}?mode=ro", uri=True)
-    n = c.execute(f"SELECT COUNT(*) FROM commits WHERE zeitstempel_utc >= ? AND zeitstempel_utc < ? AND autor_adresse IN ({','.join('?' * len(web.ADRESSEN))})",
+    n = c.execute(f"SELECT COUNT(*) FROM commits WHERE zeitstempel_utc >= ? AND zeitstempel_utc < ? AND autor_adresse IN ({','.join('?' * len(web.ADRESSEN))}) AND eltern <= 1",
                   (mitternacht(von), mitternacht(bis + timedelta(days=1)), *web.ADRESSEN)).fetchone()[0]
     c.close()
     return n

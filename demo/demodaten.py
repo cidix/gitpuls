@@ -263,7 +263,7 @@ def schreiben(ziel, szene="busy"):
     for repo in ("atlas-api", "pricewatch", "client-portal", "notes-sync"):
         s = shas[repo]
         stand = s[-1 - hinter] if repo == "atlas-api" else s[-1]
-        dienst_deploy[f"{KONTO}/{repo}"] = {"repo": f"{KONTO}/{repo}", "tag": stand[0][:7], "origin_main": s[-1][0][:7], "hinter": hinter if repo == "atlas-api" else 0,
+        dienst_deploy[f"{KONTO}/{repo}"] = {"repo": f"{KONTO}/{repo}", "tag": stand[0][:7], "origin_main": s[-1][0][:7], "branch": "main", "hinter": hinter if repo == "atlas-api" else 0,
                                             "gleich": not (repo == "atlas-api" and hinter),
                                             "bildrelevant": hinter if repo == "atlas-api" else 0,
                                             "commits": [{"sha": x[:7], "betreff": b} for x, b in reversed(api[-hinter:])] if repo == "atlas-api" and hinter else [],
