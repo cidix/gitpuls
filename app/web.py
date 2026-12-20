@@ -218,18 +218,23 @@ lauf_seit = [None]                      # Startzeit des Laufs per Knopf, None we
 
 
 def iso_utc(d=None):
-    return (d or db.jetzt(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Ein Zeitpunkt als UTC-Text mit Z; ein Zeitpunkt in einer anderen Zone wird umgerechnet (Bestandsaudit 20.12.2026: vorher trug eine Zürcher
+    Uhrzeit das Z, eine Stunde in der Zukunft)."""
+    return (d or db.jetzt(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def lauf_status(eigener=True):
     """Zustand für den Knopf: eigener Unterprozess oder ein Timer-Lauf laut lauf.json. Ein Lauf ohne Ende, älter als die Frist
     (db.LAUFFRIST_S, live 600 s wie TimeoutStartSec der Unit), gilt als abgebrochen, sonst bliebe der Knopf tot. `eigener=False`
-    sieht vom eigenen Unterprozess ab (Abschluss in lauf())."""
-    unlesbar = None
+    sieht vom eigenen Unterprozess ab (Abschluss in lauf()).
+    Bestandsaudit 20.12.2026, Befund 37: eine unlesbare oder unvollständige Marke (ohne start) heisst «ungemessen», nie «bereit»; ein Start
+    geht erst LAUFFRIST_S nach ihrer Änderungszeit (sperre_s), der Schutz vor zwei Läufen bleibt die Schreibsperre. Befund 22: ein Zeitpunkt in
+    der Zukunft oder ein Ende vor dem Start ist ungültig, die Restsperre wird aufgerundet."""
+    unlesbar, da = None, True
     try:
         l = json.loads(LAUF.read_text())
     except FileNotFoundError:
-        l = {}
+        l, da = {}, False
     except (OSError, ValueError) as e:
         l, unlesbar = {}, f"lauf.json unlesbar, {type(e).__name__}"
     if not isinstance(l, dict):   # Typprüfung (Codex-Audit 11.10.2026): eine Liste als Wurzel brach vorher /lauf/status mit AttributeError
@@ -238,23 +243,35 @@ def lauf_status(eigener=True):
     # Ein ungültiger Zeitpunkt ist unbekannt, nie «gerade eben»: kein laufender Lauf, keine Sperrfrist, der Grund steht im Fehler.
     alter = lambda iso: sekunden_seit(iso, jetzt)
     a_start, a_fertig = alter(l.get("start")), alter(l.get("fertig"))
-    if (l.get("start") and a_start is None) or (l.get("fertig") and a_fertig is None):
+    if da and not unlesbar and not l.get("start"):
+        unlesbar = "lauf.json ohne start"
+    if (l.get("start") and a_start is None) or (l.get("fertig") and a_fertig is None) or (a_start is not None and a_fertig is not None and a_fertig > a_start):
         unlesbar = unlesbar or "lauf.json: Zeitpunkt ungültig"
-    laeuft = (eigener and bool(lauf_seit[0])) or bool(a_start is not None and not l.get("fertig") and a_start < db.LAUFFRIST_S)
-    sperre = max(0, int(SPERRE_S - a_fertig)) if a_fertig is not None else 0
-    return {"zustand": "laeuft" if laeuft else "bereit", "phase": l.get("phase") if laeuft else None, "start": l.get("start"),
+    laeuft = (eigener and bool(lauf_seit[0])) or bool(not unlesbar and a_start is not None and not l.get("fertig") and a_start < db.LAUFFRIST_S)
+    if unlesbar:
+        try:
+            seit_aenderung = spanne_s(datetime.fromtimestamp(LAUF.stat().st_mtime, timezone.utc), jetzt)
+        except OSError:
+            seit_aenderung = None
+        sperre = math.ceil(max(0.0, db.LAUFFRIST_S - (seit_aenderung or 0)))   # ohne lesbare Änderungszeit die ganze Frist
+    else:
+        sperre = max(0, math.ceil(SPERRE_S - a_fertig)) if a_fertig is not None else 0
+    return {"zustand": "laeuft" if laeuft else "ungemessen" if unlesbar else "bereit", "phase": l.get("phase") if laeuft else None, "start": l.get("start"),
             "fertig": l.get("fertig"), "exit": l.get("exit"), "fehler": unlesbar or l.get("fehler"), "neu": l.get("neu"), "teilweise": l.get("teilweise"),
             "sperre_s": sperre}
 
 
+spanne_s = db.spanne_s   # jede Zeitspanne aus Daten (Befunde 22 und 77)
+
+
 def sekunden_seit(iso_s, jetzt):
-    """Sekunden seit einem ISO-Zeitpunkt mit Zone; None für fehlend, ungültig oder ohne Zone (Codex-Audit 11.10.2026, Befund 7: vorher wurde
-    aus None «0 Sekunden», also frisch). Eine Stelle für deploy.json, lauf.json und server.json."""
+    """Sekunden seit einem ISO-Zeitpunkt mit Zone; None für fehlend, ungültig, ohne Zone (Codex-Audit 11.10.2026, Befund 7: vorher wurde
+    aus None «0 Sekunden», also frisch) oder in der Zukunft (spanne_s). Eine Stelle für deploy.json, lauf.json und server.json."""
     try:
         d = datetime.fromisoformat(iso_s.replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
-    return (jetzt - d).total_seconds() if d.tzinfo else None
+    return spanne_s(d, jetzt) if d.tzinfo else None
 
 
 def lauf_starten():
@@ -266,9 +283,15 @@ def lauf_starten():
             return 409, {"fehler": "läuft schon", "start": lauf_seit[0] or s["start"]}
         if s["sperre_s"]:
             return 429, {"fehler": f"Sperrfrist, noch {s['sperre_s']} s", "sperre_s": s["sperre_s"]}
-        lauf_seit[0] = iso_utc()
-    threading.Thread(target=lauf, daemon=True).start()
-    return 202, {"gestartet": lauf_seit[0]}
+        start = lauf_seit[0] = iso_utc()
+    # Befund 29: scheitert der Start des Fadens, ist kein Lauf unterwegs, der Knopf bleibt frei. Befund 69: die Antwort nennt den Start aus
+    # diesem Aufruf, nicht lauf_seit, das ein schneller Lauf schon zurückgesetzt haben kann.
+    try:
+        threading.Thread(target=lauf, daemon=True).start()
+    except Exception as e:   # noqa: BLE001
+        lauf_seit[0] = None
+        return 500, {"fehler": t("lauf.nicht_startbar", f"{type(e).__name__}: {e}")}
+    return 202, {"gestartet": start}
 
 
 # Takt im Container (10.10.2026, Audit S7), die Alternative zu den Host-Timern für Rechner ohne systemd, etwa einen Laptop: mit
@@ -298,11 +321,14 @@ def lauf():
     Startet der Timer gleichzeitig, wartet der spätere Sammler an db.schreibsperre() auf den früheren, seit dem 26.09.2026 höchstens bis
     zur Frist des Laufs (db.LAUFFRIST_S ab Beginn). Über KNOPF_GRENZE_S wird der Unterprozess beendet; der Laufzustand wird in jedem Fall
     zurückgesetzt (finally), und fehlt das Ende in lauf.json, schreibt es dieser Prozess mit dem Grund."""
-    print(f"{lauf_seit[0]} Lauf per Knopf gestartet", flush=True)
-    code, zeilen = None, []
-    vorher = LAUF.stat().st_mtime_ns if LAUF.exists() else None   # hat der Unterprozess lauf.json selbst geschrieben?
+    start = lauf_seit[0]
+    print(f"{start} Lauf per Knopf gestartet", flush=True)
+    code, zeilen, vorher = None, [], None
     try:
-        r = subprocess.run([sys.executable, "-m", "app.sammler"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=KNOPF_GRENZE_S)
+        vorher = LAUF.stat().st_mtime_ns if LAUF.exists() else None   # hat der Unterprozess lauf.json selbst geschrieben? (im try, Befund 29)
+        # Der Unterprozess trägt den Start dieses Knopflaufs in seine Marke (Befund 28): daran erkennt der Abschluss unten die eigene Marke.
+        r = subprocess.run([sys.executable, "-m", "app.sammler"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=KNOPF_GRENZE_S,
+                           env={**os.environ, "GITPULS_LAUF_START": start})
         code, zeilen = r.returncode, r.stdout.strip().splitlines()
     except subprocess.TimeoutExpired as e:   # subprocess.run hat den Unterprozess beendet (kill), seine Sperre fällt mit ihm
         code = -9
@@ -319,8 +345,9 @@ def lauf():
             # Zeitstempel: sie sind sekundengenau, ein Lauf in der Sekunde des vorigen Endes sähe sonst dessen Ergebnis als seines (gemessen).
             geschrieben = LAUF.exists() and LAUF.stat().st_mtime_ns != vorher
             if not geschrieben or not s["fertig"] or (code != 0 and not s["exit"]):
-                db.schreiben(LAUF, json.dumps({"start": lauf_seit[0], "fertig": iso_utc(), "exit": code if code is not None else -1,
-                                               "fehler": (zeilen or ["abgebrochen"])[-1][:160]}))
+                # Nur über die eigene Marke (Befund 28): hat inzwischen ein anderer Lauf begonnen, behält er seine.
+                db.marke_abschliessen(LAUF, start, {"start": start, "fertig": iso_utc(), "exit": code if code is not None else -1,
+                                                    "fehler": (zeilen or ["abgebrochen"])[-1][:160]})
             print(f"{iso_utc()} Lauf per Knopf beendet, Exit {code}", flush=True)
         finally:
             lauf_seit[0] = None
@@ -385,19 +412,23 @@ function laeuft(s){kn.disabled=true;kn.classList.add('laeuft');info.textContent=
 function bereit(){kn.disabled=false;kn.classList.remove('laeuft');}
 function sperre(n){bereit();kn.disabled=true;clearInterval(iv);var zeige=function(){info.textContent=T.sperre.replace('{n}',n);};zeige();
   iv=setInterval(function(){n--;if(n<=0){clearInterval(iv);kn.disabled=false;info.textContent='';}else zeige();},1000);}
-function status(){return fetch('/lauf/status?lang='+wurzel.lang,{cache:'no-store'}).then(function(r){return r.json();});}
+// Generation je Statusabfrage (Bestandsaudit 20.12.2026, Befund 38): nur die Antwort der jüngsten Abfrage zeichnet, eine ältere fällt weg.
+var gen=0,ALT={};
+function status(){var g=++gen;return fetch('/lauf/status?lang='+wurzel.lang,{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){if(g!==gen)throw ALT;return s;});}
+function ungemessen(s){bereit();if(s.sperre_s)sperre(s.sperre_s);info.textContent=T.ungemessen+s.fehler;}
 function poll(){setTimeout(function(){status().then(function(s){
   if(s.zustand==='laeuft'){laeuft(s);poll();return;}
+  if(s.zustand==='ungemessen'){ungemessen(s);return;}
   // bereit ohne Abschluss ab t0 (02.12.2026): der Lauf endete, ohne «fertig» zu schreiben; Knopf frei, kein weiteres poll, der Takt lädt wieder neu
   if(s.fertig&&s.fertig>=t0){if(s.exit===0)location.reload();else{bereit();info.textContent=T.fehler+(s.fehler||'Exit '+s.exit);}}else{bereit();info.textContent='';}
-}).catch(poll);},1000);}
+}).catch(function(e){if(e!==ALT)poll();});},1000);}
 if(kn){kn.addEventListener('click',function(){kn.disabled=true;fetch('/lauf',{method:'POST'}).then(function(r){return r.json().then(function(j){return [r.status,j];});}).then(function(x){
   if(x[0]===202){t0=x[1].gestartet;laeuft({start:t0,phase:T.startet});poll();}
   else if(x[0]===409){t0=x[1].start;laeuft({start:t0});poll();}
   else if(x[0]===429){sperre(x[1].sperre_s);}
   else{bereit();info.textContent=x[1].fehler||('HTTP '+x[0]);}
 }).catch(function(e){bereit();info.textContent=T.kein_lauf+e.message;});});
-status().then(function(s){if(s.zustand==='laeuft'){t0=s.start;laeuft(s);poll();}else if(s.sperre_s)sperre(s.sperre_s);else if(s.exit&&s.fehler)info.textContent=T.gescheitert+s.fehler;}).catch(function(){});}
+status().then(function(s){if(s.zustand==='laeuft'){t0=s.start;laeuft(s);poll();}else if(s.zustand==='ungemessen')ungemessen(s);else if(s.sperre_s)sperre(s.sperre_s);else if(s.exit&&s.fehler)info.textContent=T.gescheitert+s.fehler;}).catch(function(){});}
 
 // Ablese-Zeiger, eine Funktion für alle Grafiken, Form aus einem anderen eigenen Dienst (am 12.09.2026 gelesen):
 // zeiger() trägt die Ereignisse einer Zeichenfläche, der Rest setzt Linie, Marken und Kopfzeile.
@@ -473,12 +504,14 @@ document.querySelectorAll('#handlung details.hbeintrag').forEach(function(g){g.a
   history.replaceState(null,'',(q.toString()?'/?'+q:'/')+location.hash);});});
 // Sprung auf einen Eintrag im Handlungsbedarf (02.10.2026), aus Projektzeile und Kopf: ein Warnungseintrag öffnet sich selbst. Der
 // Klick läuft vor dem Sprung, das Ziel ist also sichtbar, wenn gescrollt wird.
+// Ein Anker aus der Adresse, entschlüsselt; ein ungültiger wird übergangen (Befund 66), statt das Skript mit URIError anzuhalten.
+function anker(){try{return decodeURIComponent(location.hash.slice(1));}catch(e){return '';}}
 function zeigeEintrag(id){var e=document.getElementById(id);if(!e)return;
   var d=e.querySelector('details.hbeintrag');if(d)d.open=true;}
 document.querySelectorAll('a[href^="#hb-"]').forEach(function(a){a.addEventListener('click',function(){zeigeEintrag(a.getAttribute('href').slice(1));});});
-if(location.hash.indexOf('#hb-')===0)zeigeEintrag(decodeURIComponent(location.hash.slice(1)));
+if(location.hash.indexOf('#hb-')===0)zeigeEintrag(anker());
 document.querySelectorAll('a[href^="#p-"]').forEach(function(a){a.addEventListener('click',function(){oeffne(a.getAttribute('href').slice(1));});});
-if(location.hash.indexOf('#p-')===0)oeffne(decodeURIComponent(location.hash.slice(1)));
+if(location.hash.indexOf('#p-')===0)oeffne(anker());
 // Dienstzeile: jede Spur so breit wie ihr längster Text samt Kopf, damit die Lücke zur nächsten Spalte überall --s6 ist (05.11.2026). Eine Range misst den Text auch dann, wenn die Spur kürzt.
 var dienste=document.querySelector('.tile.dienste');
 function dienstSpuren(){[['--dname','.dname,.pname'],['--dport','.dport'],['--dzustand','.dzustand'],['--dzuletzt','.pkalter,.dzeit']].forEach(function(p){var m=0;
@@ -1734,10 +1767,12 @@ def block(name, fn, *args):
 
 def server_stand_block(s, jetzt):
     erhoben = datetime.fromisoformat(s["erhoben_utc"].replace("Z", "+00:00"))
-    alter_min = int((jetzt - erhoben).total_seconds() // 60)
+    # Bestandsaudit 20.12.2026, Befund 77: die Warnung greift über SERVER_ALT_S Sekunden (vorher erst ab der nächsten vollen Minute), ein Stand
+    # aus der Zukunft hat ein unbekanntes Alter und gilt als alt.
+    alter_s = spanne_s(erhoben, jetzt)
     e = erhoben.astimezone(TZ)
-    stand = t("sv.stand", fmt.zeitpunkt(e), alter_min)
-    alt = alter_min * 60 > SERVER_ALT_S
+    stand = t("sv.stand", fmt.zeitpunkt(e), int(alter_s // 60)) if alter_s is not None else t("sv.stand_unbekannt", fmt.zeitpunkt(e))
+    alt = alter_s is None or alter_s > SERVER_ALT_S
     _titelteile.get({})["stand"] = int(alt)
     if alt:
         stand = f'<span class="glut">{stand}{t("sv.alt", SERVER_ALT_S // 60)}</span>'
@@ -1768,8 +1803,8 @@ def server_lage_block(s, jetzt):
         zahl = (fmt.dezimal(last, 2), t("sv.last_hoch", m["vcores"]), True)
     elif hand:
         zahl = (str(sum(hand.values())), t("sv.hand", sum(hand.values()), ", ".join(sorted(map(kanal, hand)))), False)
-    elif boot:
-        zahl = (zeitspanne((jetzt - boot).total_seconds()), t("sv.laeuft_seit_boot", fmt.zeitpunkt(boot)), False)
+    elif boot and spanne_s(boot, jetzt) is not None:
+        zahl = (zeitspanne(spanne_s(boot, jetzt)), t("sv.laeuft_seit_boot", fmt.zeitpunkt(boot)), False)
     else:
         zahl = (t("leer_strich"), t("sv.boot_ungemessen"), False)
     zahl_html = f'<div class="n"><b class="{"glut" if zahl[2] else "blau"}">{zahl[0]}</b><span>{zahl[1]}</span></div>'
@@ -2611,7 +2646,9 @@ def alter_text(letzter_utc, tage_her, jetzt):
     Kalendertagen wie SCHWELLEN, damit «vor 8 Tagen» und «ruht» nie auseinanderlaufen."""
     if not letzter_utc:
         return t("alter.kein")
-    sek = (jetzt - datetime.fromisoformat(letzter_utc.replace("Z", "+00:00"))).total_seconds()
+    sek = spanne_s(datetime.fromisoformat(letzter_utc.replace("Z", "+00:00")), jetzt)
+    if sek is None:   # ein Zeitpunkt in der Zukunft hat ein unbekanntes Alter
+        return t("sv.unbekannt")
     if sek < 3600:
         return t("alter.min", max(1, int(sek // 60)))
     if sek < 86400:
@@ -2942,7 +2979,8 @@ def stand_block(c):
         abruf = c.execute("SELECT COUNT(*) FROM repos WHERE gesehen = ? AND fehler IS NOT NULL", (start,)).fetchone()[0]
         pruef = c.execute("SELECT COALESCE(SUM((ci_fehler IS NOT NULL) + (sicher_fehler IS NOT NULL)), 0) FROM pruefungen WHERE gesehen = ?", (start,)).fetchone()[0]
         teil = t("stand.teil", abruf, pruef) if abruf or pruef else t("stand.teil", lauf["teilweise"], 0)
-    return f'<span>{html.escape(t("stand.github", zeit, int((db.jetzt(timezone.utc) - beendet).total_seconds() // 60)) + teil)}</span>'
+    alter = spanne_s(beendet, db.jetzt(timezone.utc))
+    return f'<span>{html.escape((t("stand.github", zeit, int(alter // 60)) if alter is not None else t("fuss.github", zeit)) + teil)}</span>'
 
 
 # Fusszeile (26.09.2026, für die freie Veröffentlichung): Copyright «© <Jahr> gitpuls.com» aus den Texttabellen, seit 14.10.2026 mit
@@ -3016,9 +3054,12 @@ def startpruefung(zone=None, heute=None):
         return zonendeckung(c, zone, min(von, heute_), heute_)
 
 
+JS_TEXTE = ("laeuft", "sperre", "fehler", "startet", "kein_lauf", "gescheitert", "ungemessen")   # die Texte js.* des Seitenskripts, eine Liste für Skript und Prüfung
+
+
 def skript():
     """Das Seitenskript mit den Texten der aktiven Sprache als Objekt T."""
-    texte = {k: t(f"js.{k}") for k in ("laeuft", "sperre", "fehler", "startet", "kein_lauf", "gescheitert")} | {"locale": fmt.bcp47()}
+    texte = {k: t(f"js.{k}") for k in JS_TEXTE} | {"locale": fmt.bcp47()}
     # Die Uhrzeit im Laufstatus in der Zone des Servers, nicht des Browsers (10.10.2026, Audit S24); ohne IANA-Namen kennt Intl die Zone nicht.
     zone = getattr(TZ, "key", "") or ""
     if zone and not zone.startswith("/") and zonenpfad(zone):

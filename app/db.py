@@ -1,5 +1,6 @@
 """Verbindung und Schema. GITPULS_DB zeigt auf die Datei, Vorgabe data/gitpuls.db."""
 import fcntl
+import json
 import math
 import os
 import re
@@ -186,6 +187,33 @@ def schreiben(ziel, text):
         hilf.unlink(missing_ok=True)
 
 
+def spanne_s(von, bis):
+    """Sekunden von `von` bis `bis`, None, wenn das Ende vor dem Anfang liegt oder der Wert nicht endlich ist (Bestandsaudit 20.12.2026, Befunde 22
+    und 77): eine Zeitspanne aus Daten, die in die Zukunft zeigt, ist unbekannt, nie «vor −3 Min.» und nie frisch. Eine Stelle für Sammler
+    und Seite."""
+    s = (bis - von).total_seconds()
+    return s if math.isfinite(s) and s >= 0 else None
+
+
+def marke_abschliessen(ziel, start, daten):
+    """Den Abschluss eines Laufs in die Laufmarke lauf.json schreiben, nur solange sie diesem Lauf gehört (Bestandsaudit 20.12.2026, Befund 28):
+    sie trägt seinen Start, oder der Lauf, den sie trägt, ist abgeschlossen, länger als LAUFFRIST_S her oder unlesbar. Ein anderer Lauf, der
+    inzwischen begann (Timer neben dem Knopf, ein Lauf, der an der Sperre auf ihn wartete), behält seine Marke. Liefert, ob geschrieben wurde."""
+    try:
+        marke = json.loads(ziel.read_text())
+    except (OSError, ValueError):
+        marke = None
+    if isinstance(marke, dict) and marke.get("start") not in (None, start) and not marke.get("fertig"):
+        try:
+            seit = spanne_s(datetime.fromisoformat(marke["start"].replace("Z", "+00:00")), jetzt(timezone.utc))
+        except (AttributeError, TypeError, ValueError):
+            seit = None
+        if seit is not None and seit < LAUFFRIST_S:
+            return False
+    schreiben(ziel, json.dumps(daten))
+    return True
+
+
 def betreff(nachricht):
     """Erste Zeile der Commit-Nachricht, höchstens BETREFF_MAX Zeichen; gekürzt endet sie sichtbar mit «…» statt mitten im Wort."""
     erste = nachricht.split("\n", 1)[0]
@@ -203,38 +231,57 @@ def verbinden(schreibend=False):
         DB.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(DB)
         c.executescript(SCHEMA.read_text())
-        for tabelle, spalten in NACHTRAEGE.items():
-            vorhanden = {r[1] for r in c.execute(f"PRAGMA table_info({tabelle})")}
-            for name, typ in spalten:
-                if name not in vorhanden:
-                    c.execute(f"ALTER TABLE {tabelle} ADD COLUMN {name} {typ}")
-                    if name == "dateien_versuche":
-                        # Einmal, mit der Spalte: bis zum Audit vom 25.09.2026 speicherte ein 404 oder 422 eine leere Dateiliste als
-                        # geladen. Commits ohne jede Dateizeile werden neu geprüft und dabei in «geladen, leer» und «nicht verfügbar» getrennt.
-                        c.execute("UPDATE commits SET dateien_geladen = NULL WHERE dateien_geladen = 1 "
-                                  "AND NOT EXISTS (SELECT 1 FROM commit_dateien d WHERE d.sha = commits.sha)")
-                    elif name in ("ci_fehler", "sicher_fehler"):
-                        # Einmal, mit der Spalte (03.10.2026): bis dahin stand ein Fehler als Zustand in ci oder sicherheit. Er wird
-                        # zum Fehler, der Wert zu «unbekannt»; ein gemessener Zustand bekommt seinen Messzeitpunkt aus gesehen.
-                        wert, fehler_, gemessen = ("ci", "ci_fehler", "ci_gemessen") if name == "ci_fehler" else ("sicherheit", "sicher_fehler", "sicher_gemessen")
-                        c.execute(f"UPDATE pruefungen SET {fehler_} = {wert}, {wert} = 'unbekannt' WHERE {wert} IN ('kein_recht', 'unbekannt')")
-                        c.execute(f"UPDATE pruefungen SET {gemessen} = gesehen WHERE {fehler_} IS NULL")
-        for tabelle, spalten in ENTFALLEN.items():
-            vorhanden = {r[1] for r in c.execute(f"PRAGMA table_info({tabelle})")}
-            for name in spalten:
-                if name in vorhanden:
-                    c.execute(f"ALTER TABLE {tabelle} DROP COLUMN {name}")
-        # Einmal (2.7.1, 20.11.2026): bis dahin schnitt der Sammler den Betreff hart nach BETREFF_MAX Zeichen ab, er endete mitten im Wort.
-        # Ein Betreff mit genau BETREFF_MAX Zeichen ist fast sicher gekürzt und bekommt «…»; ein ursprünglich genau so langer verliert dabei
-        # sein letztes Zeichen. Neue Betreffe kürzt sammler.betreff() selbst, deshalb läuft das nur einmal (user_version).
-        if c.execute("PRAGMA user_version").fetchone()[0] < 1:
-            c.execute("UPDATE commits SET betreff = substr(betreff, 1, ?) || '…' WHERE length(betreff) = ? AND betreff NOT LIKE '%…'",
-                      (BETREFF_MAX - 1, BETREFF_MAX))
-            c.execute("PRAGMA user_version = 1")
-        c.commit()
+        # Nachträge, Datenkorrekturen und Entfallenes in EINER Transaktion (Bestandsaudit 20.12.2026, Befund 30): vorher war ALTER TABLE sofort
+        # festgeschrieben, und ein Abbruch vor der Korrektur, die an der neuen Spalte hängt, liess sie für immer aus. BEGIN IMMEDIATE nimmt die
+        # Schreibsperre der Datei, bevor die Spalten gelesen werden: ein zweiter Prozess wartet und sieht danach die fertige Spalte.
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            _nachtragen(c)
+            c.commit()
+        except BaseException:
+            c.rollback()
+            c.close()
+            raise
     else:
         c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     c.create_function("zaehlt", 3, zaehlt, deterministic=True)
     c.create_function("norm", 1, norm, deterministic=True)
     c.row_factory = sqlite3.Row
     return c
+
+
+def _nachtragen(c):
+    """Die Schemanachträge in der offenen Transaktion von verbinden(); idempotent über die Spaltenliste und user_version."""
+    for tabelle, spalten in NACHTRAEGE.items():
+        vorhanden = {r[1] for r in c.execute(f"PRAGMA table_info({tabelle})")}
+        for name, typ in spalten:
+            if name not in vorhanden:
+                try:
+                    c.execute(f"ALTER TABLE {tabelle} ADD COLUMN {name} {typ}")
+                except sqlite3.OperationalError as e:   # parallel angelegt: die Korrektur lief dort in derselben Transaktion
+                    if "duplicate column" not in str(e):
+                        raise
+                    continue
+                if name == "dateien_versuche":
+                    # Einmal, mit der Spalte: bis zum Audit vom 25.09.2026 speicherte ein 404 oder 422 eine leere Dateiliste als
+                    # geladen. Commits ohne jede Dateizeile werden neu geprüft und dabei in «geladen, leer» und «nicht verfügbar» getrennt.
+                    c.execute("UPDATE commits SET dateien_geladen = NULL WHERE dateien_geladen = 1 "
+                              "AND NOT EXISTS (SELECT 1 FROM commit_dateien d WHERE d.sha = commits.sha)")
+                elif name in ("ci_fehler", "sicher_fehler"):
+                    # Einmal, mit der Spalte (03.10.2026): bis dahin stand ein Fehler als Zustand in ci oder sicherheit. Er wird
+                    # zum Fehler, der Wert zu «unbekannt»; ein gemessener Zustand bekommt seinen Messzeitpunkt aus gesehen.
+                    wert, fehler_, gemessen = ("ci", "ci_fehler", "ci_gemessen") if name == "ci_fehler" else ("sicherheit", "sicher_fehler", "sicher_gemessen")
+                    c.execute(f"UPDATE pruefungen SET {fehler_} = {wert}, {wert} = 'unbekannt' WHERE {wert} IN ('kein_recht', 'unbekannt')")
+                    c.execute(f"UPDATE pruefungen SET {gemessen} = gesehen WHERE {fehler_} IS NULL")
+    for tabelle, spalten in ENTFALLEN.items():
+        vorhanden = {r[1] for r in c.execute(f"PRAGMA table_info({tabelle})")}
+        for name in spalten:
+            if name in vorhanden:
+                c.execute(f"ALTER TABLE {tabelle} DROP COLUMN {name}")
+    # Einmal (2.7.1, 20.11.2026): bis dahin schnitt der Sammler den Betreff hart nach BETREFF_MAX Zeichen ab, er endete mitten im Wort.
+    # Ein Betreff mit genau BETREFF_MAX Zeichen ist fast sicher gekürzt und bekommt «…»; ein ursprünglich genau so langer verliert dabei
+    # sein letztes Zeichen. Neue Betreffe kürzt sammler.betreff() selbst, deshalb läuft das nur einmal (user_version).
+    if c.execute("PRAGMA user_version").fetchone()[0] < 1:
+        c.execute("UPDATE commits SET betreff = substr(betreff, 1, ?) || '…' WHERE length(betreff) = ? AND betreff NOT LIKE '%…'",
+                  (BETREFF_MAX - 1, BETREFF_MAX))
+        c.execute("PRAGMA user_version = 1")

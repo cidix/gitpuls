@@ -1104,6 +1104,220 @@ def ba14():
     assert k["server_befund"], ("deploy.json nennt das Repo in anderer Schreibung", k["server"])
 
 
+
+# Klasse C: Laufmarke, Knopf und Zustandsfolge.
+
+def ba_knopf(web, code=1, vorher=None):
+    """web.lauf() mit nachgebautem Unterprozess; `vorher` läuft im Unterprozess (etwa ein Timer, der die Marke übernimmt)."""
+    import subprocess as sp
+    alt = web.subprocess.run
+    def run(*a, **k):
+        if vorher:
+            vorher()
+        return sp.CompletedProcess(a[0], code, stdout="gitpuls: Frist abgelaufen\n")
+    web.subprocess.run = run
+    try:
+        web.lauf()
+    finally:
+        web.subprocess.run = alt
+
+
+@pruefung("ba28", "Bestandsaudit 28: der Abschluss eines Knopflaufs schreibt die Laufmarke nur, wenn sie noch seinen Start trägt")
+def ba28():
+    _, web = umgebung()
+    web.lauf_seit[0] = web.iso_utc(datetime.now(timezone.utc) - timedelta(seconds=10))
+    timer = {"start": web.iso_utc(), "phase": "holt Repos", "fertig": None}   # ein Timer, der eben begann
+    ba_knopf(web, 1, lambda: web.LAUF.write_text(json.dumps(timer)))
+    assert json.loads(web.LAUF.read_text()) == timer, web.LAUF.read_text()
+    # die eigene Marke ohne Abschluss bekommt ihn weiterhin
+    web.lauf_seit[0] = "2026-12-20T11:00:00Z"
+    ba_knopf(web, 1, lambda: web.LAUF.write_text(json.dumps({"start": "2026-12-20T11:00:00Z", "phase": "holt Repos"})))
+    l = json.loads(web.LAUF.read_text())
+    assert l["start"] == "2026-12-20T11:00:00Z" and l["fertig"] and l["exit"] == 1, l
+
+
+@pruefung("ba29", "Bestandsaudit 29: lauf_seit wird in jedem Fehlerpfad zurückgesetzt, auch bei Fehlern von Threadstart und stat")
+def ba29():
+    _, web = umgebung()
+    class Faden:
+        def __init__(self, *a, **k): pass
+        def start(self): raise RuntimeError("can't start new thread")
+    alt = web.threading.Thread
+    web.threading.Thread = Faden
+    try:
+        code, _ = web.lauf_starten()
+    except RuntimeError:
+        code = None
+    finally:
+        web.threading.Thread = alt
+    assert web.lauf_seit[0] is None, ("Threadstart", code, web.lauf_seit[0])
+    class Kaputt:
+        name = "lauf.json"
+        def exists(self): return True
+        def stat(self): raise PermissionError("stat verweigert")
+        def read_text(self): raise PermissionError("lesen verweigert")
+        def with_name(self, n): return Path(tempfile.mkdtemp()) / n
+    echt, web.LAUF = web.LAUF, Kaputt()
+    web.lauf_seit[0] = "2026-12-20T10:00:00Z"
+    try:
+        ba_knopf(web, 0)
+    except Exception:   # noqa: BLE001
+        pass
+    finally:
+        web.LAUF = echt
+    assert web.lauf_seit[0] is None, ("stat", web.lauf_seit[0])
+
+
+@pruefung("ba69", "Bestandsaudit 69: die Antwort 202 nennt immer den Startzeitpunkt")
+def ba69():
+    _, web = umgebung()
+    class Sofort:
+        def __init__(self, target=None, daemon=None): self.target = target
+        def start(self): self.target()
+    alt = web.threading.Thread, web.lauf
+    web.threading.Thread, web.lauf = Sofort, lambda: web.lauf_seit.__setitem__(0, None)
+    try:
+        code, antwort = web.lauf_starten()
+    finally:
+        web.threading.Thread, web.lauf = alt
+    assert code == 202 and isinstance(antwort.get("gestartet"), str) and antwort["gestartet"], (code, antwort)
+
+
+@pruefung("ba37", "Bestandsaudit 37: eine unlesbare oder unvollständige lauf.json heisst nicht gemessen, nie bereit; ein Start erst nach der Frist seit ihrer Änderung")
+def ba37():
+    _, web = umgebung()
+    class Still:
+        def __init__(self, *a, **k): pass
+        def start(self): pass
+    for inhalt in ("{kaputt", "{}", json.dumps({"phase": "holt Repos"})):
+        web.LAUF.write_text(inhalt)
+        s = web.lauf_status()
+        assert s["zustand"] != "bereit" and s["fehler"] and s["sperre_s"] > 0, (inhalt, s)
+        code, _ = web.lauf_starten()
+        assert code == 429, (inhalt, code)
+        alt_ = web.db.jetzt().timestamp() - web.db.LAUFFRIST_S - 5
+        os.utime(web.LAUF, (alt_, alt_))
+        alt, web.threading.Thread = web.threading.Thread, Still
+        try:
+            code, _ = web.lauf_starten()
+        finally:
+            web.threading.Thread = alt
+            web.lauf_seit[0] = None
+        assert code == 202, (inhalt, code)
+
+
+BA_HARNISCH = r"""
+var schritte=JSON.parse(process.argv[1]),offen=[],warten=[],klick=null,neu=0;
+var klassen={},kn={disabled:false,classList:{add:function(k){klassen[k]=1;},remove:function(k){delete klassen[k];},contains:function(k){return !!klassen[k];}},
+  addEventListener:function(e,f){klick=f;}};
+var info={textContent:''},wurzel={lang:'en'},location={reload:function(){neu++;},hash:''};
+var T={laeuft:'running since {uhr}',sperre:'Refresh in {n} s',fehler:'Error: ',startet:'starting',kein_lauf:'',gescheitert:'Last run failed: ',ungemessen:'Run status not measured: ',locale:'en-US',zone:'Europe/Zurich'};
+var document={hidden:false,getElementById:function(id){return id==='lauf'?kn:info;},addEventListener:function(){}};
+function fetch(u,o){return new Promise(function(r){offen.push({u:u,post:!!(o&&o.method),r:function(j,st){r({status:st||200,json:function(){return Promise.resolve(j);}});}});});}
+function setTimeout(f){warten.push(f);}
+function setInterval(){return 1;}
+function clearInterval(){}
+SKRIPT
+(async function(){
+  var still=function(){return new Promise(function(r){setImmediate(r);});};
+  for(var s of schritte){
+    if(s[0]==='klick')klick();
+    else if(s[0]==='takt'){var f=warten.shift();if(f)f();}
+    else{var i=offen.findIndex(function(x){return s[0]==='post'?x.post:!x.post&&x.u.indexOf('/lauf/status')===0;});
+      if(s[2]==='letzte')i=offen.map(function(x){return !x.post;}).lastIndexOf(true);
+      var x=offen.splice(i,1)[0];x.r(s[1],s[3]);}
+    for(var k=0;k<5;k++)await still();
+  }
+  console.log(JSON.stringify({info:info.textContent,laeuft:kn.classList.contains('laeuft')}));
+})();
+"""
+
+
+def ba_skript(web, von, bis_zeile):
+    sk = web.skript()
+    a = sk.index(von)
+    return sk[a:sk.index("\n", sk.index(bis_zeile, a))]
+
+
+@pruefung("ba38", "Bestandsaudit 38: eine ältere Antwort von /lauf/status zeichnet nie über eine neuere")
+def ba38():
+    import shutil
+    _, web = umgebung()
+    knopf = ba_skript(web, "var kn=document.getElementById('lauf')", "status().then(function(s){if(s.zustand==='laeuft'")
+    laeuft = {"zustand": "laeuft", "phase": "Commits", "start": "2026-12-20T10:00:00Z", "fertig": None, "exit": None, "fehler": None, "sperre_s": 0}
+    alt = {"zustand": "bereit", "phase": None, "start": "2026-12-20T09:00:00Z", "fertig": "2026-12-20T09:01:00Z", "exit": 1, "fehler": "alter Fehler", "sperre_s": 0}
+    # Seite lädt (Status 1 offen), Klick, 202, das Pollen fragt (Status 2) und erhält «läuft»; danach kommt die ältere Antwort 1 an
+    schritte = [["klick"], ["post", {"gestartet": "2026-12-20T10:00:00Z"}, None, 202], ["takt"], ["status", laeuft, "letzte"], ["status", alt]]
+    r = subprocess.run([shutil.which("node"), "-e", BA_HARNISCH.replace("SKRIPT", knopf), json.dumps(schritte)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    e = json.loads(r.stdout)
+    assert e["laeuft"] and e["info"].startswith("running since") and "alter Fehler" not in e["info"], e
+
+
+@pruefung("ba66", "Bestandsaudit 66: ein ungültiger Anker in der Adresse wird übergangen, das Seitenskript läuft weiter")
+def ba66():
+    import shutil
+    _, web = umgebung()
+    teil = ba_skript(web, "// Sprung auf einen Eintrag im Handlungsbedarf", "if(location.hash.indexOf('#p-')===0)")
+    js = ("var location={hash:process.argv[1]};var document={getElementById:function(){return null;},querySelectorAll:function(){return [];}};"
+          "function oeffne(id){}\n" + teil + "\nconsole.log('weiter');")
+    for anker in ("#p-%E0%A4%A", "#hb-%zz"):
+        r = subprocess.run([shutil.which("node"), "-e", js, anker], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0 and r.stdout.strip() == "weiter", (anker, [z for z in r.stderr.splitlines() if "Error" in z][:1])
+
+
+@pruefung("ba22", "Bestandsaudit 22: Zeitspannen aus lauf.json: die Restsperre aufgerundet, Zukunft und Ende vor Start heissen unbekannt")
+def ba22():
+    _, web = umgebung(GITPULS_JETZT="2026-12-20T10:00:30.500000+00:00")
+    web.LAUF.write_text(json.dumps({"start": "2026-12-20T09:59:50Z", "fertig": "2026-12-20T10:00:00Z", "exit": 0}))
+    assert web.lauf_status()["sperre_s"] == 30, web.lauf_status()
+    for l in ({"start": "2026-12-20T09:59:50Z", "fertig": "2026-12-20T10:05:00Z", "exit": 0},
+              {"start": "2026-12-20T10:00:10Z", "fertig": "2026-12-20T10:00:00Z", "exit": 0}):
+        web.LAUF.write_text(json.dumps(l))
+        s = web.lauf_status()
+        assert s["zustand"] != "bereit" and s["fehler"], (l, s)
+
+
+@pruefung("ba77", "Bestandsaudit 77: die Alterswarnung des Serverstands greift über SERVER_ALT_S, ein Stand aus der Zukunft heisst Alter unbekannt")
+def ba77():
+    _, web = umgebung()
+    jetzt = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+    h = web.server_stand_block({"erhoben_utc": iso(jetzt - timedelta(seconds=web.SERVER_ALT_S + 59))}, jetzt)
+    assert "glut" in h, ("15 Min. 59 s ist älter als 15 Minuten", h)
+    h = web.server_stand_block({"erhoben_utc": iso(jetzt + timedelta(minutes=3))}, jetzt)
+    assert "-3" not in h and "−3" not in h and "unbekannt" in h, h
+
+
+@pruefung("ba30", "Bestandsaudit 30: Spalte dateien_versuche und Datenkorrektur in einer Transaktion, idempotent; ein Abbruch dazwischen verliert nichts")
+def ba30():
+    import sqlite3
+    pfad = os.path.join(tempfile.mkdtemp(), "alt.db")
+    c = sqlite3.connect(pfad)
+    c.execute("CREATE TABLE commits (sha TEXT PRIMARY KEY, repo TEXT NOT NULL, zeitstempel_utc TEXT NOT NULL, autor_adresse TEXT NOT NULL, "
+              "autor_login TEXT, betreff TEXT, eltern INTEGER, dateien_geladen INTEGER) WITHOUT ROWID")
+    c.execute("INSERT INTO commits VALUES ('a', 'o/a', '2026-09-01T00:00:00Z', 'dev@example.org', NULL, 'x', 1, 1)")
+    c.execute("CREATE TRIGGER abbruch BEFORE UPDATE ON commits BEGIN SELECT RAISE(ABORT, 'Abbruch zwischen Spalte und Korrektur'); END")
+    c.execute("PRAGMA user_version = 1")
+    c.commit(); c.close()
+    os.environ.update({"GITPULS_DB": pfad, "GITPULS_ADRESSEN": "dev@example.org", "TZ": "Europe/Zurich"})
+    from app import db   # ohne umgebung(): sie verbindet schon selbst
+    try:
+        db.verbinden(schreibend=True).close()
+        raise AssertionError("der Abbruch kam nicht")
+    except sqlite3.DatabaseError as e:
+        assert "Abbruch" in str(e), e
+    import gc
+    gc.collect()   # eine Verbindung, die verbinden() beim Abbruch offen liess, fällt hier
+    c = sqlite3.connect(pfad)
+    spalten = {r[1] for r in c.execute("PRAGMA table_info(commits)")}
+    c.execute("DROP TRIGGER abbruch"); c.commit(); c.close()
+    assert "dateien_versuche" not in spalten, ("die Spalte blieb ohne Korrektur", spalten)
+    for _ in range(2):   # idempotent
+        db.verbinden(schreibend=True).close()
+    c = sqlite3.connect(pfad)
+    assert c.execute("SELECT dateien_geladen FROM commits WHERE sha = 'a'").fetchone()[0] is None
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         PRUEFUNGEN[sys.argv[1]][1]()

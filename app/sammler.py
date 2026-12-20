@@ -5,6 +5,7 @@ Erstbefüllung mit --alles, sonst je Repo inkrementell ab dessen Abrufstand
 wird bei der Abfrage. Aufruf: GITHUB_TOKEN=... python -m app.sammler [--alles]
 """
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -30,6 +31,13 @@ def merken(**k):
     schreibt ihn selbst, damit auch die Läufe des Timers dort erscheinen, nicht nur die per Knopf."""
     _lauf.update(k)
     db.schreiben(LAUF, json.dumps(_lauf))
+
+
+def abschliessen(**k):
+    """Den Abschluss eines abgebrochenen Laufs in die Marke, nur solange sie ihm gehört (db.marke_abschliessen, Befund 28): ein Lauf, der an der
+    Sperre auf einen anderen wartete und an der Frist scheiterte, überschreibt dessen Marke nicht."""
+    _lauf.update(k)
+    db.marke_abschliessen(LAUF, _lauf.get("start"), _lauf)
 
 
 def jetzt():
@@ -288,7 +296,8 @@ def faellig(versuche, versucht, jetzt_):
         return True
     if versuche > len(ABSTAENDE_S):
         return False
-    return (jetzt_ - datetime.fromisoformat(versucht.replace("Z", "+00:00"))).total_seconds() >= ABSTAENDE_S[versuche - 1]
+    seit = db.spanne_s(datetime.fromisoformat(versucht.replace("Z", "+00:00")), jetzt_)   # ein Versuch in der Zukunft: Abstand unbekannt, nicht fällig
+    return seit is not None and seit >= ABSTAENDE_S[versuche - 1]
 
 
 def repo_fehler(c, repo, e, stempel):
@@ -427,7 +436,8 @@ def werk(c, alles, ende=None):
         if time.monotonic() >= ende:
             c.commit()
             db.frist_pruefen(ende, wo)
-    start = jetzt()
+    # Ein Knopflauf bringt seinen Start mit (GITPULS_LAUF_START, Befund 28), damit seine Marke als seine erkennbar ist.
+    start = os.environ.get("GITPULS_LAUF_START") or jetzt()
     merken(start=start, phase="holt Repos", fertig=None, exit=None, fehler=None, neu=None)
     token_messen()
     fassung_messen()
@@ -696,13 +706,13 @@ def werk(c, alles, ende=None):
 
 
 if __name__ == "__main__":
-    beginn = jetzt()
+    beginn = os.environ.get("GITPULS_LAUF_START") or jetzt()
     try:
         main(alles="--alles" in sys.argv)
     except db.FristAbgelaufen as e:   # Warten oder Werk über der Frist: lesbar enden, Exit 1, ohne Traceback
-        merken(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e))
+        abschliessen(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e))
         print(f"gitpuls: {e}", flush=True)
         sys.exit(1)
     except BaseException as e:   # GitHubFehler ist SystemExit; auch ein Abbruch hinterlässt Ende und Exit
-        merken(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e) or type(e).__name__)
+        abschliessen(start=_lauf.get("start") or beginn, phase=None, fertig=jetzt(), exit=1, fehler=str(e) or type(e).__name__)
         raise
