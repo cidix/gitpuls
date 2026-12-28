@@ -1749,19 +1749,35 @@ def dienst_name(d):
     return d["name"] if isinstance(d, dict) and isinstance(d.get("name"), str) else "?"
 
 
+def container_lage(c):
+    """Die Lage eines Containers aus server.json, die eine Stelle dafür (v2.12.0, tools/sperren.sh): läuft, ungesund, gestoppt, fehlt,
+    nicht gemessen oder Fehler. «gestoppt» heisst von Hand gestoppt: beendet mit Exit 0 und ohne Fehler von Docker, obwohl die Restart-Policy
+    ihn sonst wieder gestartet hätte. Fehlt dafür ein Wert, etwa bei einer älteren server.json, bleibt es ein Fehler."""
+    status = c["status"]
+    if status == "running":
+        return "ungesund" if c.get("gesund") == "unhealthy" else "läuft"   # unhealthy ist ein Befund (10.10.2026, Audit S13)
+    if status in ("fehlt", "ungemessen"):
+        return "fehlt" if status == "fehlt" else "nicht gemessen"
+    if (status == "exited" and type(c.get("exit")) is int and c["exit"] == 0 and c.get("regel") in ("always", "unless-stopped")
+            and c.get("docker_fehler") is False):
+        return "gestoppt"
+    return "Fehler"
+
+
 def server_lage(s):
-    """Lagesatz Server: Abweichungen zuerst (Container nicht running, Lauf gescheitert, Timer fehlt,
+    """Lagesatz Server: Abweichungen zuerst (Container läuft nicht, Lauf gescheitert, Timer fehlt,
     Neustart nötig), dann der Rest in Prosa. Liefert (Satz, Abweichungen)."""
-    ab, gescheitert = [], False
+    ab, gescheitert, gestoppt = [], False, []
     alle = s["dienste"]
     ab += [t("sl.ungemessen", dienst_name(d), t("sl.eintrag")) for d in alle if not dienst_ok(d)]
     s = {**s, "dienste": [d for d in alle if dienst_ok(d)]}
     for d in s["dienste"]:
-        for c in d["container"]:
-            if c["status"] == "ungemessen":
+        vorher, lagen = len(ab), [container_lage(c) for c in d["container"]]
+        for c, lage in zip(d["container"], lagen):
+            if lage == "nicht gemessen":
                 ab.append(t("sl.ungemessen", d["name"], c["name"]))
-            elif c["status"] != "running" or c.get("gesund") == "unhealthy":   # unhealthy ist ein Befund (10.10.2026, Audit S13)
-                ab.append(t("sl.container", d["name"], c["name"], c["status"] if c["status"] != "running" else c["gesund"]))
+            elif lage not in ("läuft", "gestoppt"):
+                ab.append(t("sl.container", d["name"], c["name"], c["gesund"] if lage == "ungesund" else c["status"]))
         for tm_ in d["timer"]:
             if tm_.get("status") in ("fehlt", "ungemessen"):
                 ab.append(t("sl.timer_fehlt" if tm_["status"] == "fehlt" else "sl.ungemessen", d["name"], tm_["unit"]))
@@ -1777,6 +1793,8 @@ def server_lage(s):
             ab.append(t("sl.unvollstaendig", d["name"], fmt.zahl(le[1]), fmt.zahl(le[2])) if le[0] == "unvollständig"
                       else t("sl.ungemessen", d["name"], t("sl.laufergebnis")))
             gescheitert = True
+        if "gestoppt" in lagen and len(ab) == vorher:   # eine Abweichung desselben Dienstes geht vor, wie in der Dienstzeile
+            gestoppt.append(d["name"])
     ab += firewall_befunde(s.get("firewall"))
     if s["zustand"].get("neustart_noetig"):
         gr = neustart_grund(s["zustand"])
@@ -1786,10 +1804,11 @@ def server_lage(s):
     if not alle and "dienste" in ungemessen:
         ab.append(t("sv.dienste_ungemessen", ungemessen["dienste"]))
     n = len(alle)
-    laufen = sum(1 for d in s["dienste"] if all(c["status"] == "running" for c in d["container"]))
+    laufen = sum(1 for d in s["dienste"] if all(container_lage(c) in ("läuft", "ungesund") for c in d["container"]))
     rest = []
     if n and (laufen == n or laufen):
         rest.append(t("sl.laufen", laufen == n, laufen, n, bool(ab)))
+    rest += [t("sl.gestoppt", name) for name in gestoppt]
     offen = sum(1 for d in s["dienste"] for tm_ in d["timer"] if tm_.get("status") not in ("fehlt", "ungemessen", "activating", "active") and not tm_.get("letzter_utc"))
     if offen:   # nach einem Host-Neustart: systemd kennt keine Zeiten mehr, das ist kein Exit 0
         rest.append(t("sl.offen", offen))
@@ -1948,8 +1967,9 @@ def server_dienste_block(s, jetzt):
     ng = lambda x: f'<span class="muted" title="{html.escape(x.get("grund") or "")}">{t("dn.nicht_gemessen")}</span>'
     def zeile(d):
         # Nicht gemessen (Werkzeug fehlt, Zugriff verweigert, 10.10.2026) ist weder «fehlt» noch eine Abweichung des Dienstes: grauer Punkt.
+        lagen = [container_lage(c) for c in d["container"]]
         nicht = [x for x in d["container"] + d["timer"] if x.get("status") == "ungemessen"]
-        cont_ab = [c for c in d["container"] if c["status"] not in ("running", "ungemessen") or c.get("gesund") == "unhealthy"]
+        cont_ab = [lage for lage in lagen if lage in ("ungesund", "fehlt", "Fehler")]
         gescheitert = [t for t in d["timer"] if t.get("status") != "fehlt" and (t.get("exit") or t.get("ergebnis") not in ("success", None))]
         fehlend = [t for t in d["timer"] if t.get("status") == "fehlt"]
         gestoppt = [t for t in d["timer"] if t.get("status") != "fehlt" and not timer_aktiv(t)]
@@ -1966,6 +1986,9 @@ def server_dienste_block(s, jetzt):
             zeit = fertig[-1]["letzter_utc"] if fertig else None
         elif nicht or le:
             punkt, zustand, zeit = "grau", ng(nicht[0] if nicht else {"grund": le[1]}), None
+        elif "gestoppt" in lagen:   # von Hand gestoppt (v2.12.0): keine Abweichung, darum grau und ohne Warnfarbe
+            punkt, zustand = "grau", t("dn.w_gestoppt")
+            zeit = max((c["beendet_utc"] for c, lage in zip(d["container"], lagen) if lage == "gestoppt" and c.get("beendet_utc")), default=None)
         elif laufend:
             punkt, zustand, zeit = "mint", t("dn.w_laeuft"), laufend[0]["gestartet_utc"]
         elif fertig:
@@ -1980,16 +2003,19 @@ def server_dienste_block(s, jetzt):
         det = [f'<div class="dz"><span class="dk">{t("dn.zweck")}</span><span translate="no">{html.escape(d.get("zweck") or "")}</span></div>']
         for x in d.get("zeilen", []):
             det.append(f'<div class="dz"><span class="dk">{t("dn.dazu")}</span><span translate="no">{html.escape(x)}</span></div>')
-        for c in d["container"]:
-            if c["status"] == "running":
+        for c, lage in zip(d["container"], lagen):
+            if lage in ("läuft", "ungesund"):
                 txt = t("dn.c_laeuft", html.escape(c["name"]), uhr(c["seit_utc"], heute), bild_kurz(c.get("bild")))
                 if c.get("gesund"):
                     txt += t("dn.gesund") if c["gesund"] == "healthy" else f', <span class="glut">{html.escape(c["gesund"])}</span>'
                 if zahl_wert(c.get("neustarts")):   # Dockers RestartCount: Neustarts durch die Restart-Policy, nicht der Host-Neustart; nur eine Zahl (Befund 23)
                     txt += t("dn.neustarts", fmt.zahl(c["neustarts"]))
-            elif c["status"] == "fehlt":
+            elif lage == "gestoppt":
+                txt = (t("dn.c_gestoppt", html.escape(c["name"]), uhr(c["beendet_utc"], heute), bild_kurz(c.get("bild"))) if c.get("beendet_utc")
+                       else f'{html.escape(c["name"])} {t("dn.w_gestoppt")}{t("dn.bild", bild_kurz(c.get("bild")))}')
+            elif lage == "fehlt":
                 txt = f'<span class="glut">{html.escape(c["name"])} {PRUEFEN}</span>'
-            elif c["status"] == "ungemessen":
+            elif lage == "nicht gemessen":
                 txt = f'{html.escape(c["name"])} {ng(c)}'
             else:
                 txt = f'<span class="glut">{html.escape(c["name"])} {html.escape(c["status"])}</span>{t("dn.bild", bild_kurz(c.get("bild")))}'

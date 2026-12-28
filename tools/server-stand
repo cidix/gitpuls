@@ -379,12 +379,20 @@ def container(name):
     """Jeder Schlüssel immer da, nicht Ermittelbares ausdrücklich null: der Webprozess las c["bild"] und antwortete 500, als
     ein Container nach einer Umbenennung fehlte (11.09.2026). «fehlt» nur, wenn Docker den Namen nicht kennt; ohne
     Docker oder ohne Zugriff ist der Container nicht gemessen (10.10.2026)."""
-    leer = {"name": name, "seit_utc": None, "bild": None, "neustarts": None, "gesund": None}
+    leer = {"name": name, "seit_utc": None, "bild": None, "neustarts": None, "gesund": None,
+            "exit": None, "beendet_utc": None, "regel": None, "docker_fehler": None}
     try:
         j = json.loads(lauf("docker", "inspect", name))[0]
         st = j["State"]
+        ende = st.get("FinishedAt")
+        fehler = (st.get("Error"), st.get("OOMKilled"))
         return {"name": name, "status": st["Status"], "seit_utc": st["StartedAt"][:19] + "Z", "bild": j["Config"]["Image"],
-                "neustarts": j["RestartCount"], "gesund": (st.get("Health") or {}).get("Status")}
+                "neustarts": j["RestartCount"], "gesund": (st.get("Health") or {}).get("Status"),
+                # v2.12.0: daran erkennt die Seite einen von Hand gestoppten Container. Dockers Nullwert 0001-01-01 ist kein Zeitpunkt, und
+                # von State.Error geht nur hinaus, ob dort etwas steht, nie der Text.
+                "exit": st.get("ExitCode"), "beendet_utc": ende[:19] + "Z" if ende and not ende.startswith("0001-01-01") else None,
+                "regel": ((j.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name"),
+                "docker_fehler": None if None in fehler else any(map(bool, fehler))}
     except subprocess.CalledProcessError as e:
         if re.search(r"no such (object|container)", f"{e.stderr} {e.stdout}", re.I):
             return {**leer, "status": "fehlt"}

@@ -54,7 +54,30 @@ def kein_docker(*cmd):
     raise subprocess.CalledProcessError(1, cmd, stderr="Error: No such object")
 ss.lauf = kein_docker
 c = ss.container("wochenlog-wochenlog-1")
-assert c == {"name": "wochenlog-wochenlog-1", "status": "fehlt", "seit_utc": None, "bild": None, "neustarts": None, "gesund": None}, c
+assert c == {"name": "wochenlog-wochenlog-1", "status": "fehlt", "seit_utc": None, "bild": None, "neustarts": None, "gesund": None,
+             "exit": None, "beendet_utc": None, "regel": None, "docker_fehler": None}, c
+# Ein von Hand gestoppter Container (v2.12.0): Exit, Ende, Restart-Policy und ob Docker selbst einen Fehler nennt, nie dessen Text.
+import json  # noqa: E402
+def inspect(regel="unless-stopped", **st):
+    j = {"State": {"Status": "exited", "StartedAt": "2026-03-01T08:00:00.123456789Z", "FinishedAt": "2026-03-04T17:20:05.987654321Z",
+                   "ExitCode": 0, "Error": "", "OOMKilled": False, **st},
+         "Config": {"Image": "probe:1"}, "RestartCount": 0, "HostConfig": {"RestartPolicy": {"Name": regel}}}
+    ss.lauf = lambda *cmd: json.dumps([j])
+    return ss.container("probe-1")
+c = inspect()
+assert c == {"name": "probe-1", "status": "exited", "seit_utc": "2026-03-01T08:00:00Z", "bild": "probe:1", "neustarts": 0, "gesund": None,
+             "exit": 0, "beendet_utc": "2026-03-04T17:20:05Z", "regel": "unless-stopped", "docker_fehler": False}, c
+assert inspect(FinishedAt="0001-01-01T00:00:00Z")["beendet_utc"] is None, "Dockers Nullwert ist kein Zeitpunkt"
+c = inspect(Error="erfundener Text", ExitCode=128)
+assert c["docker_fehler"] is True and c["exit"] == 128 and "erfundener Text" not in json.dumps(c), c
+assert inspect(OOMKilled=True)["docker_fehler"] is True
+assert inspect(OOMKilled=None)["docker_fehler"] is None, "nicht ermittelbar ist null, nie false"
+def kein_zugriff(*cmd):
+    raise subprocess.CalledProcessError(1, cmd, stderr="permission denied")
+ss.lauf = kein_zugriff
+c = ss.container("probe-1")
+assert c["status"] == "ungemessen" and all(c[k] is None for k in ("exit", "beendet_utc", "regel", "docker_fehler")), c
+ss.lauf = kein_docker
 # Atomar geschrieben: über eine temporäre Datei IM ZIELVERZEICHNIS plus rename, nie über /tmp. Dort liegt auf dem
 # VPS ein tmpfs neben dem ext4-Volume, und os.replace kopiert über die Grenze, statt zu tauschen; ein Leser erwischt
 # dann ein halbes JSON. Der Ringpuffer auslastung.json ist am 20.09.2026 ersatzlos zurückgebaut, server.json bleibt.
