@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.0] - 2026-12-28
+
+### Added
+
+- State "stopped" in the server zone. A container with status `exited`, exit code 0, restart policy `always` or `unless-stopped` and no error from Docker was stopped by hand: its service shows a grey dot, the word "stopped" and the time it stopped, and the expanded row reads "<name> stopped since <time>, image <image>". It is not a deviation and does not count in the tab title or as a running service; the summary sentence names it after the number of services. Errors, incomplete runs and values that were not measured take precedence. Every other container that is not running stays an error.
+- `tools/server-stand` writes four more keys per container: `exit` (exit code), `beendet_utc` (time it ended, in the same form as `seit_utc`), `regel` (restart policy) and `docker_fehler` (true if Docker reports an error or the container ran out of memory, never the text of the error). A value that cannot be measured is `null`. With a `server.json` written before this version a stopped container stays an error.
+- `tools/sperren.sh` checks `app/` for a comparison with "running" outside the one function that judges a container and for `write_text(` outside `app/db.py`. `tools/hooks/pre-commit` runs it before every commit after `git config core.hooksPath tools/hooks`.
+
 ## [2.11.0] - 2026-12-21
 
 ### Changed
@@ -366,7 +374,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.11.0...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.12.0...HEAD
+[2.12.0]: https://github.com/cidix/gitpuls/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/cidix/gitpuls/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/cidix/gitpuls/compare/v2.9.7...v2.10.0
 [2.9.7]: https://github.com/cidix/gitpuls/compare/v2.9.6...v2.9.7
