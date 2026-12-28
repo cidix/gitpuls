@@ -18,6 +18,9 @@ os.environ.setdefault("GITPULS_SPRACHE", "de")   # die bisherigen Prüfungen lau
 os.environ["GITPULS_FORMAT"] = "de-CH"   # Schreibweisen wie die eigene Instanz (26.09.2026); die übrigen Locales prüft tests/test_format.py
 os.environ["TZ"] = "Europe/Zurich"   # die Zone setzt der Test selbst (10.10.2026, Audit S28): grün unter jeder TZ der Shell
 from app import db, github, sammler, web  # noqa: E402
+# Die Uhr steht fest auf dem Zeitpunkt der Testdaten, auch für das 90-Tage-Fenster der Codezeilen in sammler.main() (db.jetzt), wie in
+# test_pruefungen.lauf(); mit der echten Uhr fielen die Commits vom September 2026 im Dezember aus dem Fenster.
+os.environ["GITPULS_JETZT"] = "2026-09-24T18:00:00+02:00"
 
 TZ, ICH = web.TZ, "dev@fernwerk-studio.example"
 jetzt = datetime(2026, 9, 24, 18, 0, tzinfo=TZ)                   # Donnerstag
