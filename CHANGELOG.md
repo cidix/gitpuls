@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.1] - 2027-01-01
+
+### Changed
+
+- The base image `python:3.13-slim-trixie` is pinned to digest `sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f` (was `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`). No change to the application.
+
 ## [2.12.0] - 2026-12-28
 
 ### Added
@@ -374,7 +380,8 @@ First public release.
   token read from a file mounted read-only, container runs as UID 10001 with a read-only root file system and no
   capabilities.
 
-[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.12.0...HEAD
+[Unreleased]: https://github.com/cidix/gitpuls/compare/v2.12.1...HEAD
+[2.12.1]: https://github.com/cidix/gitpuls/compare/v2.12.0...v2.12.1
 [2.12.0]: https://github.com/cidix/gitpuls/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/cidix/gitpuls/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/cidix/gitpuls/compare/v2.9.7...v2.10.0
